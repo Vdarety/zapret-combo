@@ -1,4 +1,4 @@
-"""zapret-combo — менеджер связки Throne + zapret."""
+"""zapret-combo — GUI-менеджер zapret (стратегии, автоподбор, маршрутизация)."""
 
 from .constants import APP_NAME, APP_TITLE, APP_VERSION
 

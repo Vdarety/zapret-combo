@@ -49,9 +49,17 @@ install -Dm755 /dev/stdin "$BINDIR/zapret-combo" << EOF
 PYTHONPATH="$LIBDIR" exec /usr/bin/python3 -m zapret_combo "\$@"
 EOF
 
-echo "-- установка .desktop"
+echo "-- установка .desktop и иконок"
 install -Dm644 "$SRC_DIR/packaging/zapret-combo.desktop" "$APPDIR/zapret-combo.desktop"
 install -Dm644 "$SRC_DIR/packaging/zapret-combo.svg" "$ICONDIR/zapret-combo.svg"
+if command -v rsvg-convert >/dev/null 2>&1; then
+    for sz in 48 64 128 256; do
+        png="$PREFIX/share/icons/hicolor/${sz}x${sz}/apps/zapret-combo.png"
+        install -dm755 "$(dirname "$png")"
+        rsvg-convert -w "$sz" -h "$sz" "$SRC_DIR/packaging/zapret-combo.svg" -o "$png" || true
+        chmod 644 "$png" 2>/dev/null || true
+    done
+fi
 
 echo "-- обновление кэша desktop/icon (если есть инструменты)"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APPDIR" || true

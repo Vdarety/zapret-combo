@@ -109,9 +109,9 @@ TEST_TIMEOUT_DEFAULT = 3.0
 MANAGED_MARKER = "zapret-combo managed file"
 
 # --- Проверенные настройки по умолчанию --------------------------------
-# Диапазоны, которые идут напрямую через zapret (в обход Throne).
-# Это адреса Google/YouTube и Discord (Cloudflare).
-# Диапазон 74.125.0.0/16 намеренно исключён: на нём прямой TLS зависает.
+# Диапазоны, которые идут напрямую через zapret (в обход туннеля, если он есть).
+# Это адреса Google/YouTube, CDN googlevideo и Discord (Cloudflare).
+# Без туннеля правила маршрутизации не нужны — zapret обрабатывает весь трафик.
 DEFAULT_DIRECT_SUBNETS: tuple[str, ...] = (
     "213.59.0.0/16",
     "74.125.0.0/16",
