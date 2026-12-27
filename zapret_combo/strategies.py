@@ -160,7 +160,7 @@ DEFAULT_STRATEGIES: tuple[StrategyDef, ...] = (
 DEFAULT_ROLES: dict[str, str] = {
     ROLE_HTTP: "http_fake_ms",
     ROLE_TLS: "tls_hostfakesplit",
-    ROLE_TLS_ALT: "tls_mdo_badseq",
+    ROLE_TLS_ALT: "tls_mdo_datanoack",
     ROLE_UDP: "udp_quic",
 }
 

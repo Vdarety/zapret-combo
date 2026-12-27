@@ -6,7 +6,7 @@ from pathlib import Path
 
 APP_NAME = "zapret-combo"
 APP_TITLE = "Zapret Combo"
-APP_VERSION = "0.5.1"
+APP_VERSION = "0.5.5"
 ORG_NAME = "zapret-combo"
 
 # --- Пути zapret ---------------------------------------------------------
@@ -36,9 +36,35 @@ BACKUP_DIR = STATE_DIR / "backup"
 RUN_DIR = Path(os.environ.get("ZAPRET_COMBO_RUN_DIR", "/run/zapret-combo"))
 HELPER_INSTALL_PATH = Path("/usr/libexec/zapret-combo-helper")
 
-USER_CONFIG_DIR = (
-    Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / APP_NAME
-)
+def _detect_user_config_dir() -> Path:
+    env = os.environ.get("XDG_CONFIG_HOME")
+    if env:
+        return Path(env) / APP_NAME
+    if os.geteuid() == 0:
+        candidates: list[Path] = []
+        sudo_user = os.environ.get("SUDO_USER")
+        if sudo_user:
+            try:
+                import pwd
+
+                candidates.append(Path(pwd.getpwnam(sudo_user).pw_dir))
+            except (KeyError, ImportError):
+                pass
+        if not Path.home().joinpath(".config", APP_NAME, "settings.json").is_file():
+            try:
+                import pwd
+
+                candidates.append(Path(pwd.getpwuid(1000).pw_dir))
+            except (KeyError, ImportError):
+                pass
+            candidates += sorted(Path("/home").glob("*"))
+        for h in candidates:
+            if h.joinpath(".config", APP_NAME, "settings.json").is_file():
+                return h / ".config" / APP_NAME
+    return Path.home() / ".config" / APP_NAME
+
+
+USER_CONFIG_DIR = _detect_user_config_dir()
 USER_SETTINGS_FILE = USER_CONFIG_DIR / "settings.json"
 
 # --- Метки пакетов (nf_tables) -----------------------------------------
@@ -83,6 +109,8 @@ MANAGED_MARKER = "zapret-combo managed file"
 # Это адреса Google/YouTube и Discord (Cloudflare).
 # Диапазон 74.125.0.0/16 намеренно исключён: на нём прямой TLS зависает.
 DEFAULT_DIRECT_SUBNETS: tuple[str, ...] = (
+    "213.59.0.0/16",
+    "74.125.0.0/16",
     "142.250.0.0/15",
     "172.217.0.0/16",
     "192.178.0.0/15",
@@ -107,6 +135,7 @@ DEFAULT_DIRECT_SUBNETS: tuple[str, ...] = (
 
 # Хосты, для которых используется альтернативная стратегия (hostfakesplit).
 DEFAULT_HOSTFAKESPLIT_DOMAINS: tuple[str, ...] = (
+    "googlevideo.com",
     "youtubei.googleapis.com",
     "youtube.googleapis.com",
 )
