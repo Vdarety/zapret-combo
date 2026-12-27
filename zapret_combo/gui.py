@@ -304,13 +304,17 @@ class MainWindow(QMainWindow):
         self.btn_test = QPushButton("Проверить все стратегии")
         self.btn_test.setObjectName("primary")
         self.btn_test.clicked.connect(self.test_strategies)
+        self.btn_auto = QPushButton("Автоподбор")
+        self.btn_auto.setObjectName("primary")
+        self.btn_auto.setToolTip("Прогнать все стратегии по ролям, выбрать лучшие и применить")
+        self.btn_auto.clicked.connect(self.auto_tune)
         self.btn_add = QPushButton("Добавить")
         self.btn_add.clicked.connect(self.add_strategy)
         self.btn_del = QPushButton("Удалить")
         self.btn_del.clicked.connect(self.remove_strategy)
         self.btn_reset = QPushButton("Сбросить список")
         self.btn_reset.clicked.connect(self.reset_strategies)
-        for b in (self.btn_test, self.btn_add, self.btn_del, self.btn_reset):
+        for b in (self.btn_test, self.btn_auto, self.btn_add, self.btn_del, self.btn_reset):
             row.addWidget(b)
         row.addStretch(1)
         lay.addLayout(row)
@@ -493,6 +497,62 @@ class MainWindow(QMainWindow):
         self._test_worker = w
         w.start()
         self._poll.start()
+
+    def auto_tune(self) -> None:
+        if (self._test_worker is not None and self._test_worker.isRunning()) or (
+            self._worker is not None and self._worker.isRunning()
+        ):
+            self._append_log("уже выполняется другое действие…")
+            return
+        try:
+            s = self._collect_settings()
+        except SettingsError as exc:
+            QMessageBox.critical(self, APP_TITLE, f"Проверьте настройки:\n{exc}")
+            return
+        self.btn_auto.setEnabled(False)
+        self.progress.setVisible(True)
+        self.progress.setRange(0, 0)
+        self.progress.setFormat("автоподбор стратегий…")
+        self._append_log("— автоподбор: проверяю стратегии по ролям…")
+        w = Worker(lambda: client.call_autotune(s), self)
+        w.done.connect(self._on_autotune_done)
+        self._test_worker = w
+        w.start()
+        self._poll.start()
+
+    def _on_autotune_done(self, res: dict) -> None:
+        self._poll.stop()
+        self.btn_auto.setEnabled(True)
+        self.progress.setVisible(False)
+        data = res.get("data") or {}
+        ok = bool(res.get("ok"))
+        self._append_log(f"{'OK' if ok else 'ОШИБКА'}: автоподбор: {res.get('message', '')}")
+        if not ok:
+            QMessageBox.warning(self, APP_TITLE, res.get("message", "автоподбор не удался"))
+            return
+        roles = data.get("roles") or {}
+        self.settings.roles.update(roles)
+        for role, sid in roles.items():
+            cb = self.role_boxes.get(role)
+            if cb is not None:
+                idx = cb.findData(sid)
+                if idx >= 0:
+                    cb.setCurrentIndex(idx)
+        results = data.get("results") or []
+        flat = []
+        for v in results.values() if isinstance(results, dict) else []:
+            flat.extend(v)
+        for res_row in flat:
+            for r in range(self.tbl.rowCount()):
+                it = self.tbl.item(r, 0)
+                if it and it.data(Qt.UserRole) == res_row.get("id"):
+                    self._set_result_row(r, res_row)
+        lines = [f"{k}: {v}" for k, v in roles.items()]
+        if QMessageBox.question(
+            self, APP_TITLE,
+            "Автоподбор выбрал: " + ", ".join(lines) + ". Применить и перезапустить zapret?",
+        ) == QMessageBox.Yes:
+            self.apply_settings()
 
     def _poll_progress(self) -> None:
         prog = client.read_progress()

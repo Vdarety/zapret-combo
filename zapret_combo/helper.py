@@ -233,6 +233,29 @@ def action_test_strategies(data: dict[str, Any]) -> Result:
     )
 
 
+def action_autotune(data: dict[str, Any]) -> Result:
+    _require_root()
+    from . import autotune
+
+    try:
+        settings = Settings.from_dict(data).normalized()
+    except SettingsError as exc:
+        return Result(False, f"некорректные настройки: {exc}")
+
+    try:
+        res = autotune.run(settings, progress_path=TEST_PROGRESS_FILE)
+    except Exception as exc:  # noqa: BLE001
+        return Result(False, f"ошибка автоподбора: {type(exc).__name__}: {exc}")
+    roles = res.get("roles") or {}
+    if not roles:
+        return Result(False, "ни одна стратегия не прошла проверку", res)
+    clean = {k: v for k, v in roles.items() if k in settings.roles}
+    settings.roles.update(clean)
+    settings.test_hosts = list(settings.test_hosts)
+    ok, msg = True, f"подобраны роли: {', '.join(f'{k}={v}' for k, v in clean.items())}"
+    return Result(ok, msg, {"roles": clean, "results": res.get("results"), "settings": settings.to_dict()})
+
+
 def _read_input_json(path: str | None = None) -> dict[str, Any]:
     try:
         raw = Path(path).read_text(encoding="utf-8") if path else sys.stdin.read()
@@ -275,6 +298,8 @@ def main(argv: list[str] | None = None) -> int:
             res = action_restore()
         elif cmd == "test-strategies":
             res = action_test_strategies(_read_input_json(input_path))
+        elif cmd == "autotune":
+            res = action_autotune(_read_input_json(input_path))
         elif cmd in ("start", "stop", "restart", "enable", "disable"):
             res = action_service(cmd)
         else:

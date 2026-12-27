@@ -6,7 +6,7 @@ from pathlib import Path
 
 APP_NAME = "zapret-combo"
 APP_TITLE = "Zapret Combo"
-APP_VERSION = "0.5.5"
+APP_VERSION = "0.6.0"
 ORG_NAME = "zapret-combo"
 
 # --- Пути zapret ---------------------------------------------------------
@@ -98,6 +98,10 @@ DEFAULT_TEST_HOSTS: tuple[str, ...] = (
     "www.youtube.com",
     "discord.com",
     "youtubei.googleapis.com",
+)
+DEFAULT_ALT_TEST_HOSTS: tuple[str, ...] = (
+    "redirector.googlevideo.com",
+    "rr11---sn-gvnuxaxjvh-bvwz.googlevideo.com",
 )
 TEST_TIMEOUT_DEFAULT = 3.0
 

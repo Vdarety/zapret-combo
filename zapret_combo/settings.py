@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -208,3 +209,10 @@ class Settings:
             encoding="utf-8",
         )
         tmp.replace(path)
+        if os.geteuid() == 0:
+            try:
+                import pwd
+                st = path.parent.stat()
+                os.chown(path, st.st_uid, st.st_gid)
+            except OSError:
+                pass

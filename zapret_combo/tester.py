@@ -180,6 +180,47 @@ def _probe_tls(host: str, timeout: float) -> dict:
     return res
 
 
+def _probe_http(host: str, timeout: float) -> dict:
+    res: dict = {"host": host, "ok": False}
+    try:
+        infos = socket.getaddrinfo(host, 80, socket.AF_INET, socket.SOCK_STREAM)
+        ips = sorted({ai[4][0] for ai in infos})
+    except Exception as exc:  # noqa: BLE001
+        res["err"] = f"DNS: {type(exc).__name__}"
+        return res
+    if not ips:
+        res["err"] = "DNS: нет IPv4-адреса"
+        return res
+    ip = ips[0]
+    res["ip"] = ip
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.setsockopt(socket.SOL_SOCKET, SO_MARK, TEST_SOCKET_MARK)
+    except OSError as exc:
+        res["err"] = f"SO_MARK: {exc}"
+        s.close()
+        return res
+    s.settimeout(timeout)
+    t0 = time.monotonic()
+    try:
+        s.connect((ip, 80))
+        req = f"GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+        s.sendall(req.encode())
+        data = s.recv(64)
+        res["http_ms"] = int((time.monotonic() - t0) * 1000)
+        res["ok"] = data.startswith(b"HTTP/")
+        if not res["ok"]:
+            res["err"] = "http: пустой ответ"
+    except Exception as exc:  # noqa: BLE001
+        res["err"] = f"http: {type(exc).__name__}"
+    finally:
+        try:
+            s.close()
+        except OSError:
+            pass
+    return res
+
+
 QUIC_FAKE = "/opt/zapret/files/fake/quic_initial_www_google_com.bin"
 
 
@@ -261,7 +302,12 @@ def run(
                 cmd = [nfqws, f"--qnum={TEST_QNUM}", f"--dpi-desync-fwmark={DESYNC_MARK:#x}", *args.split()]
                 proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 time.sleep(0.6)
-                probe_fn = _probe_quic if "--filter-udp=" in args else _probe_tls
+                if "--filter-udp=" in args:
+                    probe_fn = _probe_quic
+                elif "--filter-tcp=80" in args:
+                    probe_fn = _probe_http
+                else:
+                    probe_fn = _probe_tls
                 with ThreadPoolExecutor(max_workers=len(host_list)) as ex:
                     probes = list(ex.map(lambda h: probe_fn(h, timeout), host_list))
                 ok_count = sum(1 for p in probes if p.get("ok"))

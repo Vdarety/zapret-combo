@@ -69,6 +69,8 @@ def _run_helper_direct(args: list[str], stdin_text: str) -> dict[str, Any]:
         res = helper.action_restore()
     elif cmd == "test-strategies":
         res = helper.action_test_strategies(data)
+    elif cmd == "autotune":
+        res = helper.action_autotune(data)
     elif cmd in ("start", "stop", "restart", "enable", "disable"):
         res = helper.action_service(cmd)
     else:
@@ -109,6 +111,10 @@ def call_test_strategies(
     payload = {"strategies": strategies, "hosts": hosts, "timeout": timeout}
     # проверка длится долго: таймаут щедрый
     return call("test-strategies", payload, timeout=max(120.0, 30.0 * len(strategies)))
+
+
+def call_autotune(settings: Settings) -> dict[str, Any]:
+    return call("autotune", settings.normalized().to_dict(), timeout=900.0)
 
 
 def read_progress() -> dict[str, Any]:

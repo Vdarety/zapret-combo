@@ -18,6 +18,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("status", help="показать состояние zapret")
     sub.add_parser("apply", help="применить конфигурацию из настроек пользователя")
     sub.add_parser("restore", help="восстановить исходный конфиг zapret")
+    sub.add_parser("autotune", help="автоподбор стратегий по ролям и применение")
     tp = sub.add_parser("test-strategies", help="проверить стратегии (нужен root/pkexec)")
     tp.add_argument("--hosts", default="", help="хосты через запятую (по умолчанию из настроек)")
     tp.add_argument("--timeout", type=float, default=3.0)
@@ -63,6 +64,20 @@ def main(argv: list[str] | None = None) -> int:
         return _print_result(client.call_apply(Settings.load()))
     if cmd == "restore":
         return _print_result(client.call("restore"))
+    if cmd == "autotune":
+        s = Settings.load()
+        res = client.call_autotune(s)
+        if res.get("ok"):
+            data = res.get("data") or {}
+            for k, v in (data.get("roles") or {}).items():
+                s.roles[k] = v
+            s.save()
+            apply_res = client.call_apply(s)
+            print("OK:", res.get("message", ""))
+            print("apply:", apply_res.get("message", ""))
+            return 0 if apply_res.get("ok") else 1
+        print("ОШИБКА:", res.get("message", ""), file=sys.stderr)
+        return 1
     if cmd == "test-strategies":
         s = Settings.load()
         hosts = [h.strip() for h in ns.hosts.split(",") if h.strip()] or s.test_hosts
