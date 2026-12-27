@@ -2,7 +2,8 @@
 
 Выполняет изменения реальной системы: резервная копия конфига zapret,
 запись сгенерированного конфига и custom.d-скрипта, управление службой
-zapret, откат. Всегда печатает в stdout одну строку JSON-результата.
+zapret, откат, проверка стратегий. Всегда печатает в stdout одну строку
+JSON-результата.
 """
 from __future__ import annotations
 
@@ -18,9 +19,10 @@ from typing import Any
 from .constants import (
     BACKUP_DIR,
     CUSTOM_SCRIPT_PATH,
+    DEFAULT_TEST_HOSTS,
     LEGACY_SCRIPT_NAMES,
     SERVICE_NAME,
-    STATE_DIR,
+    TEST_PROGRESS_FILE,
     ZAPRET_CONFIG,
     ZAPRET_CONFIG_BACKUP,
     ZAPRET_CUSTOM_DIR,
@@ -103,7 +105,6 @@ def _service(action: str) -> tuple[bool, str]:
 def _service_restart() -> tuple[bool, str]:
     ok1, out1 = _service("restart")
     if not ok1:
-        # fallback: daemon-reload и ещё одна попытка
         _run(["systemctl", "daemon-reload"])
         ok1, out1b = _service("restart")
         out1 = out1 + " | " + out1b
@@ -122,7 +123,6 @@ def action_apply(settings_data: dict[str, Any]) -> Result:
     _ensure_backup()
     moved_legacy = _move_legacy_scripts()
 
-    # backups текущего конфига перед изменением (ротация: last)
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     try:
         shutil.copy2(ZAPRET_CONFIG, BACKUP_DIR / "zapret.config.last")
@@ -138,7 +138,6 @@ def action_apply(settings_data: dict[str, Any]) -> Result:
         script = render_custom_script(settings)
         _atomic_write(CUSTOM_SCRIPT_PATH, script, 0o644)
 
-        # сохранить копию настроек рядом с бэкапами (для прозрачности)
         _atomic_write(
             BACKUP_DIR / "settings.applied.json",
             json.dumps(settings.to_dict(), ensure_ascii=False, indent=2) + "\n",
@@ -188,12 +187,57 @@ def action_service(action: str) -> Result:
 
 
 def action_status() -> Result:
-    data = state_mod.collect()
-    return Result(True, "", data)
+    return Result(True, "", state_mod.collect())
 
 
-def _read_stdin_json() -> dict[str, Any]:
-    raw = sys.stdin.read()
+def action_test_strategies(data: dict[str, Any]) -> Result:
+    _require_root()
+    from . import tester  # локальный импорт: тестер тянет сокеты/ssl
+
+    raw = data.get("strategies") or []
+    strategies: list[dict[str, str]] = []
+    for i, s in enumerate(raw):
+        if not isinstance(s, dict):
+            continue
+        args = str(s.get("args") or "").strip().replace("\n", " ")
+        if not args.startswith("-"):
+            continue
+        strategies.append(
+            {
+                "id": str(s.get("id") or f"s{i}"),
+                "name": str(s.get("name") or args[:40]),
+                "args": args,
+            }
+        )
+    if not strategies:
+        return Result(False, "нет стратегий для проверки")
+
+    hosts = [str(h).strip() for h in (data.get("hosts") or []) if str(h).strip()]
+    if not hosts:
+        hosts = list(DEFAULT_TEST_HOSTS)
+    try:
+        timeout = float(data.get("timeout") or 3.0)
+    except (TypeError, ValueError):
+        timeout = 3.0
+
+    try:
+        results = tester.run(strategies, hosts, timeout, progress_path=TEST_PROGRESS_FILE)
+    except Exception as exc:  # noqa: BLE001
+        return Result(False, f"ошибка проверки: {type(exc).__name__}: {exc}")
+
+    ok_n = sum(1 for r in results if r.get("ok"))
+    return Result(
+        True,
+        f"Проверено стратегий: {len(results)}, работают все тесты: {ok_n}",
+        {"results": results, "hosts": hosts},
+    )
+
+
+def _read_input_json(path: str | None = None) -> dict[str, Any]:
+    try:
+        raw = Path(path).read_text(encoding="utf-8") if path else sys.stdin.read()
+    except OSError:
+        return {}
     if not raw.strip():
         return {}
     try:
@@ -205,17 +249,32 @@ def _read_stdin_json() -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    input_path: str | None = None
+    if "--input" in argv:
+        i = argv.index("--input")
+        if i + 1 < len(argv):
+            input_path = argv[i + 1]
+            del argv[i : i + 2]
+        else:
+            del argv[i:]
     if not argv:
-        print(Result(False, "usage: helper.py <status|apply|restore|start|stop|restart|enable|disable>").to_json())
+        print(
+            Result(
+                False,
+                "usage: helper <status|apply|restore|test-strategies|start|stop|restart|enable|disable> [--input FILE]",
+            ).to_json()
+        )
         return 2
     cmd = argv[0]
     try:
         if cmd == "status":
             res = action_status()
         elif cmd == "apply":
-            res = action_apply(_read_stdin_json())
+            res = action_apply(_read_input_json(input_path))
         elif cmd == "restore":
             res = action_restore()
+        elif cmd == "test-strategies":
+            res = action_test_strategies(_read_input_json(input_path))
         elif cmd in ("start", "stop", "restart", "enable", "disable"):
             res = action_service(cmd)
         else:

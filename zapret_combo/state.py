@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -81,6 +82,9 @@ def collect() -> dict:
         "custom_installed": custom_installed(),
         "config_present": config_present(),
         "backup_present": has_backup(),
+        "throne_tun": Path("/sys/class/net/throne-tun").exists(),
+        "pkexec_available": bool(shutil.which("pkexec")),
+        "sudo_available": bool(shutil.which("sudo")),
         "is_root": os.geteuid() == 0,
     }
 

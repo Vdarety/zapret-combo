@@ -17,6 +17,7 @@ from .constants import (
     THRONE_BYPASS_MARK,
 )
 from .settings import Settings
+from .strategies import ROLE_HTTP, ROLE_TLS, ROLE_TLS_ALT
 
 _CUSTOM_TEMPLATE = """# @MARKER@ (не редактируйте вручную — файл перезаписывается)
 #
@@ -36,30 +37,32 @@ THRONE_BYPASS_MARK="@BYPASS_MARK@"
 
 zapret_custom_firewall_nft()
 {
-	local subnets dm="${DESYNC_MARK:-0x40000000}"
+\tlocal subnets dm="${DESYNC_MARK:-0x40000000}"
 
-	nft_create_set zdirect "type ipv4_addr; size 65536; flags interval; auto-merge;"
-	nft_flush_set zdirect
-	if [ -n "$ZDIRECT_SUBNETS4" ]; then
-		make_comma_list subnets $ZDIRECT_SUBNETS4
-		nft_add_set_element zdirect "$subnets"
-	fi
+\tnft_create_set zdirect "type ipv4_addr; size 65536; flags interval; auto-merge;"
+\tnft_flush_set zdirect
+\tif [ -n "$ZDIRECT_SUBNETS4" ]; then
+\t\tmake_comma_list subnets $ZDIRECT_SUBNETS4
+\t\tnft_add_set_element zdirect "$subnets"
+\tfi
 
-	nft add chain inet $ZAPRET_NFT_TABLE zdirect '{ type route hook output priority raw; policy accept; }' 2>/dev/null
-	nft flush chain inet $ZAPRET_NFT_TABLE zdirect
+\tnft add chain inet $ZAPRET_NFT_TABLE zdirect '{ type route hook output priority raw; policy accept; }' 2>/dev/null
+\tnft flush chain inet $ZAPRET_NFT_TABLE zdirect
 
-	nft_add_rule zdirect "meta mark & $dm != 0 meta mark set meta mark | $THRONE_BYPASS_MARK return comment \\"nfqws generated: bypass throne\\""
-	if [ -n "$ZDIRECT_SUBNETS4" ]; then
-		nft_add_rule zdirect "meta mark & 0x00002027 == 0 ip daddr @zdirect meta l4proto tcp tcp dport { 80, 443 } meta mark set meta mark | $ZDIRECT_MARK counter comment \\"direct via zapret\\""
-	fi
+\tnft_add_rule zdirect "meta mark & $dm != 0 meta mark set meta mark | $THRONE_BYPASS_MARK return comment \\"nfqws generated: bypass throne\\""
+\tif [ -n "$ZDIRECT_SUBNETS4" ]; then
+\t\tnft_add_rule zdirect "meta mark & 0x00002027 == 0 ip daddr @zdirect meta l4proto tcp tcp dport { 80, 443 } meta mark set meta mark | $ZDIRECT_MARK counter comment \\"direct via zapret\\""
+\tfi
 }
 
 zapret_custom_firewall_nft_flush()
 {
-	nft delete chain inet $ZAPRET_NFT_TABLE zdirect 2>/dev/null
-	nft_del_set zdirect 2>/dev/null
+\tnft delete chain inet $ZAPRET_NFT_TABLE zdirect 2>/dev/null
+\tnft_del_set zdirect 2>/dev/null
 }
 """
+
+_UDP_LINE = "--filter-udp=443 --dpi-desync=fake --dpi-desync-repeats=6 <HOSTLIST_NOAUTO>"
 
 
 def render_custom_script(settings: Settings) -> str:
@@ -72,24 +75,39 @@ def render_custom_script(settings: Settings) -> str:
     )
 
 
+def _role_args(settings: Settings, role: str) -> str | None:
+    sid = settings.roles.get(role, "")
+    for st in settings.strategies:
+        if st.get("id") == sid:
+            return str(st.get("args") or "")
+    return None
+
+
+def _insert_hostlist_domains(args: str, domains: str) -> str:
+    token = f"--hostlist-domains={domains}"
+    if "--hostlist-domains=" in args:
+        return re.sub(r"--hostlist-domains=\S+", lambda _m: token, args, count=1)
+    marker = "--filter-tcp=443"
+    if marker in args:
+        return args.replace(marker, f"{marker} {token}", 1)
+    return f"{marker} {token} {args}"
+
+
 def render_nfqws_opt(settings: Settings) -> str:
     """Значение переменной NFQWS_OPT для /opt/zapret/config."""
-    lines = [
-        'NFQWS_OPT="',
-        "--filter-tcp=80 --dpi-desync=fake,multisplit --dpi-desync-split-pos=method+2 "
-        "--dpi-desync-fooling=md5sig <HOSTLIST> --new",
-    ]
-    if settings.hostfakesplit_domains:
-        doms = ",".join(settings.hostfakesplit_domains)
-        lines.append(
-            f"--filter-tcp=443 --hostlist-domains={doms} --dpi-desync=hostfakesplit "
-            "--dpi-desync-split-pos=1 --dpi-desync-fooling=md5sig --new"
-        )
-    lines.append(
-        "--filter-tcp=443 --dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld "
-        "--dpi-desync-fooling=badseq,md5sig <HOSTLIST> --new"
-    )
-    lines.append("--filter-udp=443 --dpi-desync=fake --dpi-desync-repeats=6 <HOSTLIST_NOAUTO>")
+    http = _role_args(settings, ROLE_HTTP)
+    tls = _role_args(settings, ROLE_TLS)
+    alt = _role_args(settings, ROLE_TLS_ALT)
+    domains = ",".join(settings.hostfakesplit_domains)
+
+    lines = ['NFQWS_OPT="']
+    if http:
+        lines.append(f"{http} <HOSTLIST> --new")
+    if alt and domains:
+        lines.append(f"{_insert_hostlist_domains(alt, domains)} --new")
+    if tls:
+        lines.append(f"{tls} <HOSTLIST> --new")
+    lines.append(_UDP_LINE)
     lines.append('"')
     return "\n".join(lines)
 

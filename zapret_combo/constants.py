@@ -6,7 +6,7 @@ from pathlib import Path
 
 APP_NAME = "zapret-combo"
 APP_TITLE = "Zapret Combo"
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 ORG_NAME = "zapret-combo"
 
 # --- Пути zapret ---------------------------------------------------------
@@ -33,6 +33,7 @@ LEGACY_SCRIPT_NAMES = (
 # --- Служебные каталоги ------------------------------------------------
 STATE_DIR = Path(os.environ.get("ZAPRET_COMBO_STATE_DIR", "/etc/zapret-combo"))
 BACKUP_DIR = STATE_DIR / "backup"
+RUN_DIR = Path(os.environ.get("ZAPRET_COMBO_RUN_DIR", "/run/zapret-combo"))
 HELPER_INSTALL_PATH = Path("/usr/libexec/zapret-combo-helper")
 
 USER_CONFIG_DIR = (
@@ -47,6 +48,19 @@ FILTER_MARK = 0x10000000
 THRONE_BYPASS_MARK = 0x00002024
 DIRECT_MARK = FILTER_MARK | THRONE_BYPASS_MARK  # 0x10002024
 FRESH_MARK_MASK = 0x00002027
+
+# --- Проверка стратегий (изолированный тест) ------------------------------
+TEST_TABLE = "zapret_test"
+TEST_QNUM = 65410
+TEST_FILTER_BIT = 0x01000000
+TEST_SOCKET_MARK = TEST_FILTER_BIT | THRONE_BYPASS_MARK  # 0x01002024
+TEST_PROGRESS_FILE = RUN_DIR / "test-progress.json"
+DEFAULT_TEST_HOSTS: tuple[str, ...] = (
+    "www.youtube.com",
+    "discord.com",
+    "youtubei.googleapis.com",
+)
+TEST_TIMEOUT_DEFAULT = 3.0
 
 # Метка, по которой узнаём сгенерированные нами файлы.
 MANAGED_MARKER = "zapret-combo managed file"
@@ -78,8 +92,7 @@ DEFAULT_DIRECT_SUBNETS: tuple[str, ...] = (
     "162.159.138.0/24",
 )
 
-# Хосты, для которых используется альтернативная стратегия hostfakesplit
-# (она открывает youtubei.googleapis.com и youtube.googleapis.com).
+# Хосты, для которых используется альтернативная стратегия (hostfakesplit).
 DEFAULT_HOSTFAKESPLIT_DOMAINS: tuple[str, ...] = (
     "youtubei.googleapis.com",
     "youtube.googleapis.com",
@@ -88,6 +101,6 @@ DEFAULT_HOSTFAKESPLIT_DOMAINS: tuple[str, ...] = (
 SETTINGS_HINT = (
     "Прямые диапазоны идут в обход Throne через zapret (nfqws). "
     "Остальной трафик продолжает идти через Throne. "
-    "Домены из второго списка обрабатываются стратегией hostfakesplit "
-    "(нужна для API YouTube). После изменения нажмите «Применить настройки»."
+    "Домены из второго списка обрабатываются альтернативной стратегией "
+    "(hostfakesplit — нужна для API YouTube). После изменения нажмите «Применить настройки»."
 )

@@ -7,8 +7,24 @@ import subprocess
 import sys
 from typing import Any
 
-from .constants import HELPER_INSTALL_PATH
+from .constants import HELPER_INSTALL_PATH, TEST_PROGRESS_FILE
 from .settings import Settings
+
+
+def _parse_helper_output(stdout: str, stderr: str, rc: int) -> dict[str, Any]:
+    out = (stdout or "").strip()
+    for line in reversed(out.splitlines()):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            parsed = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(parsed, dict) and "ok" in parsed:
+            return parsed
+    msg = (stderr or out or f"код {rc}").strip()
+    return {"ok": False, "message": f"helper вернул неожиданный ответ: {msg[:400]}", "data": {}}
 
 
 def _run_helper_via_pkexec(args: list[str], stdin_text: str, timeout: float = 90.0) -> dict[str, Any]:
@@ -23,72 +39,70 @@ def _run_helper_via_pkexec(args: list[str], stdin_text: str, timeout: float = 90
         return {"ok": False, "message": "истёк таймаут ожидания helper", "data": {}}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "message": f"{type(exc).__name__}: {exc}", "data": {}}
-
-    out = (p.stdout or "").strip()
-    for line in reversed(out.splitlines()):
-        line = line.strip()
-        if not line.startswith("{"):
-            continue
-        try:
-            parsed = json.loads(line)
-            if isinstance(parsed, dict) and "ok" in parsed:
-                return parsed
-        except ValueError:
-            continue
-    msg = (p.stderr or out or f"код {p.returncode}").strip()
-    return {"ok": False, "message": f"helper вернул неожиданный ответ: {msg[:400]}", "data": {}}
+    return _parse_helper_output(p.stdout or "", p.stderr or "", p.returncode)
 
 
 def _run_helper_direct(args: list[str], stdin_text: str) -> dict[str, Any]:
     """Прямой вызов helper-модуля (когда GUI уже запущен от root)."""
-    from . import helper  # локальный импорт, чтобы не тянуть всё без нужды
+    from . import helper
 
-    in_backup = sys.stdin
-    try:
-        sys.stdin = type("S", (), {"read": staticmethod(lambda: stdin_text)})()  # type: ignore[assignment]
-        cmd = args[0] if args else "status"
-        if cmd == "status":
-            res = helper.action_status()
-        elif cmd == "apply":
-            res = helper.action_apply(json.loads(stdin_text) if stdin_text.strip() else {})
-        elif cmd == "restore":
-            res = helper.action_restore()
-        elif cmd in ("start", "stop", "restart", "enable", "disable"):
-            res = helper.action_service(cmd)
-        else:
-            res = helper.Result(False, f"неизвестная команда: {cmd}")
-        return {"ok": res.ok, "message": res.message, "data": res.data}
-    finally:
-        sys.stdin = in_backup
+    cmd = args[0] if args else "status"
+    data = json.loads(stdin_text) if stdin_text.strip() else {}
+    if cmd == "status":
+        res = helper.action_status()
+    elif cmd == "apply":
+        res = helper.action_apply(data)
+    elif cmd == "restore":
+        res = helper.action_restore()
+    elif cmd == "test-strategies":
+        res = helper.action_test_strategies(data)
+    elif cmd in ("start", "stop", "restart", "enable", "disable"):
+        res = helper.action_service(cmd)
+    else:
+        res = helper.Result(False, f"неизвестная команда: {cmd}")
+    return {"ok": res.ok, "message": res.message, "data": res.data}
 
 
-def call(action: str, settings: Settings | None = None) -> dict[str, Any]:
+def call(action: str, payload: dict[str, Any] | None = None, timeout: float = 120.0) -> dict[str, Any]:
     """Выполнить действие через привилегированный helper."""
-    stdin_text = ""
-    if settings is not None:
-        stdin_text = json.dumps(settings.normalized().to_dict(), ensure_ascii=False)
+    stdin_text = json.dumps(payload, ensure_ascii=False) if payload else ""
     args = [action]
 
     if os.geteuid() == 0:
         return _run_helper_direct(args, stdin_text)
 
-    helper_path = str(HELPER_INSTALL_PATH)
-    if os.path.isfile(helper_path):
-        return _run_helper_via_pkexec(args, stdin_text)
+    if os.path.isfile(str(HELPER_INSTALL_PATH)):
+        return _run_helper_via_pkexec(args, stdin_text, timeout=timeout)
 
     # fallback для разработки: python3 -m zapret_combo.helper под pkexec
     pkg_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    cmd = ["pkexec", "env", f"PYTHONPATH={pkg_parent}", sys.executable, "-m", "zapret_combo.helper", *args]
+    cmd = ["pkexec", "env", f"PYTHONPATH={pkg_parent}", sys.executable, "-m",
+           "zapret_combo.helper", *args]
     try:
-        p = subprocess.run(cmd, input=stdin_text, capture_output=True, text=True, timeout=90.0, check=False)
+        p = subprocess.run(cmd, input=stdin_text, capture_output=True, text=True,
+                           timeout=timeout, check=False)
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "message": f"{type(exc).__name__}: {exc}", "data": {}}
-    out = (p.stdout or "").strip()
-    for line in reversed(out.splitlines()):
-        try:
-            parsed = json.loads(line)
-            if isinstance(parsed, dict) and "ok" in parsed:
-                return parsed
-        except ValueError:
-            continue
-    return {"ok": False, "message": (p.stderr or out or f"код {p.returncode}")[:400], "data": {}}
+    return _parse_helper_output(p.stdout or "", p.stderr or "", p.returncode)
+
+
+def call_apply(settings: Settings) -> dict[str, Any]:
+    return call("apply", settings.normalized().to_dict())
+
+
+def call_test_strategies(
+    strategies: list[dict[str, str]], hosts: list[str], timeout: float = 3.0
+) -> dict[str, Any]:
+    payload = {"strategies": strategies, "hosts": hosts, "timeout": timeout}
+    # проверка длится долго: таймаут щедрый
+    return call("test-strategies", payload, timeout=max(120.0, 30.0 * len(strategies)))
+
+
+def read_progress() -> dict[str, Any]:
+    """Прочитать файл прогресса проверки (пишет helper)."""
+    try:
+        raw = TEST_PROGRESS_FILE.read_text(encoding="utf-8")
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
