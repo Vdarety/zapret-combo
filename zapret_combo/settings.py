@@ -106,25 +106,33 @@ def _normalize_strategies(items: Any) -> list[dict[str, str]]:
     return result
 
 
+def _merge_strategies(items: Any) -> list[dict[str, str]]:
+    """Настройки пользователя + недостающие стратегии из каталога по умолчанию."""
+    given = _normalize_strategies(items) if items else []
+    known = {s["id"] for s in given}
+    merged = list(given)
+    for d in default_strategies_list():
+        if d["id"] not in known:
+            merged.append(d)
+    return merged
+
+
 def _normalize_roles(roles: Any, strategies: list[dict[str, str]]) -> dict[str, str]:
     ids = {s["id"] for s in strategies}
     roles = roles if isinstance(roles, dict) else {}
     out: dict[str, str] = {}
     for role in ROLES:
+        want = "--filter-tcp=80" if role == ROLE_HTTP else (
+            "--filter-udp=" if role == ROLE_UDP else "--filter-tcp=443"
+        )
         v = str(roles.get(role) or "")
-        if v in ids:
+        if v in ids and any(s["id"] == v and want in s["args"] for s in strategies):
             out[role] = v
             continue
         d = DEFAULT_ROLES.get(role, "")
         if d in ids:
             out[role] = d
             continue
-        if role == ROLE_HTTP:
-            want = "--filter-tcp=80"
-        elif role == ROLE_UDP:
-            want = "--filter-udp=443"
-        else:
-            want = "--filter-tcp=443"
         pick = next((s["id"] for s in strategies if want in s["args"]), None)
         out[role] = pick or strategies[0]["id"]
     return out
@@ -174,7 +182,7 @@ class Settings:
             hostfakesplit_domains=list(DEFAULT_HOSTFAKESPLIT_DOMAINS)
             if domains is None
             else domains,
-            strategies=data.get("strategies") or default_strategies_list(),
+            strategies=_merge_strategies(data.get("strategies")),
             roles=data.get("roles") if isinstance(data.get("roles"), dict) else dict(DEFAULT_ROLES),
             test_hosts=data.get("test_hosts") or list(DEFAULT_TEST_HOSTS),
         )

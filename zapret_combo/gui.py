@@ -239,25 +239,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self._build_strategies_tab(), "Стратегии")
         self.tabs.addTab(self._build_settings_tab(), "Маршрутизация")
         self.tabs.addTab(self._build_log_tab(), "Журнал")
-        self.tabs.currentChanged.connect(self._fade_tab)
         lay.addWidget(self.tabs, 1)
         self.setCentralWidget(root)
-
-    def _fade_tab(self, index: int) -> None:
-        """Плавное проявление содержимого вкладки."""
-        page = self.tabs.widget(index)
-        if page is None:
-            return
-        effect = QGraphicsOpacityEffect(page)
-        effect.setOpacity(0.0)
-        page.setGraphicsEffect(effect)
-        anim = QPropertyAnimation(effect, b"opacity", self)
-        anim.setDuration(240)
-        anim.setStartValue(0.0)
-        anim.setEndValue(1.0)
-        anim.setEasingCurve(QEasingCurve.OutCubic)
-        anim.start(QPropertyAnimation.DeleteWhenStopped)
-        self._tab_anim = anim
 
     @staticmethod
     def _make_card(caption: str) -> tuple[QFrame, QLabel]:
@@ -737,17 +720,4 @@ def main() -> int:
     app.setStyleSheet(STYLESHEET)
     w = MainWindow()
     w.show()
-    # плавное появление окна
-    page = w.centralWidget()
-    if page is not None:
-        eff = QGraphicsOpacityEffect(page)
-        eff.setOpacity(0.0)
-        page.setGraphicsEffect(eff)
-        anim = QPropertyAnimation(eff, b"opacity", w)
-        anim.setDuration(380)
-        anim.setStartValue(0.0)
-        anim.setEndValue(1.0)
-        anim.setEasingCurve(QEasingCurve.OutCubic)
-        anim.start(QPropertyAnimation.DeleteWhenStopped)
-        w._startup_anim = anim
     return app.exec()
