@@ -4,13 +4,21 @@ from __future__ import annotations
 import sys
 from typing import Any, Callable
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtCore import (
+    QEasingCurve,
+    QPropertyAnimation,
+    Qt,
+    QThread,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QComboBox,
     QFrame,
+    QGraphicsOpacityEffect,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -72,22 +80,22 @@ QPushButton:hover { background: #273449; border-color: #475569; }
 QPushButton:pressed { background: #0f172a; }
 QPushButton:disabled { color: #64748b; border-color: #1e293b; }
 QPushButton#primary {
-    background: #2563eb; border-color: #2563eb; color: #ffffff; font-weight: 600;
+    background: #d97706; border-color: #d97706; color: #ffffff; font-weight: 600;
 }
-QPushButton#primary:hover { background: #1d4ed8; border-color: #1d4ed8; }
-QPushButton#primary:disabled { background: #1e3a8a; border-color: #1e3a8a; color: #93c5fd; }
+QPushButton#primary:hover { background: #b45309; border-color: #b45309; }
+QPushButton#primary:disabled { background: #78350f; border-color: #78350f; color: #fde68a; }
 QTabWidget::pane {
     border: 1px solid #334155; border-radius: 10px; background: #111c33; top: -1px;
 }
 QTabBar::tab {
     background: transparent; color: #94a3b8; padding: 8px 16px; border: none;
 }
-QTabBar::tab:selected { color: #f8fafc; border-bottom: 2px solid #3b82f6; }
+QTabBar::tab:selected { color: #f8fafc; border-bottom: 2px solid #f59e0b; }
 QTabBar::tab:hover { color: #cbd5e1; }
 QTableWidget {
     background: #0f172a; alternate-background-color: #14203a;
     border: 1px solid #334155; border-radius: 8px; gridline-color: #1e293b;
-    selection-background-color: #1d4ed8; selection-color: #ffffff;
+    selection-background-color: #b45309; selection-color: #ffffff;
 }
 QHeaderView::section {
     background: #1e293b; color: #cbd5e1; padding: 6px 8px; border: none;
@@ -95,11 +103,11 @@ QHeaderView::section {
 }
 QPlainTextEdit, QLineEdit, QComboBox {
     background: #0f172a; border: 1px solid #334155; border-radius: 8px;
-    padding: 6px 8px; color: #e2e8f0; selection-background-color: #1d4ed8;
+    padding: 6px 8px; color: #e2e8f0; selection-background-color: #b45309;
 }
 QComboBox QAbstractItemView {
     background: #1e293b; border: 1px solid #334155;
-    selection-background-color: #1d4ed8; color: #e2e8f0;
+    selection-background-color: #b45309; color: #e2e8f0;
 }
 QGroupBox {
     border: 1px solid #334155; border-radius: 10px; margin-top: 10px;
@@ -112,7 +120,7 @@ QProgressBar {
     border: 1px solid #334155; border-radius: 8px; background: #0f172a;
     text-align: center; height: 18px; color: #e2e8f0;
 }
-QProgressBar::chunk { background: #2563eb; border-radius: 7px; }
+QProgressBar::chunk { background: #d97706; border-radius: 7px; }
 QScrollBar:vertical { background: #0f172a; width: 10px; margin: 0; }
 QScrollBar::handle:vertical { background: #334155; border-radius: 5px; min-height: 24px; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
@@ -227,12 +235,29 @@ class MainWindow(QMainWindow):
         self.polkit_warn.setVisible(False)
         lay.addWidget(self.polkit_warn)
 
-        tabs = QTabWidget()
-        tabs.addTab(self._build_strategies_tab(), "Стратегии")
-        tabs.addTab(self._build_settings_tab(), "Маршрутизация")
-        tabs.addTab(self._build_log_tab(), "Журнал")
-        lay.addWidget(tabs, 1)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self._build_strategies_tab(), "Стратегии")
+        self.tabs.addTab(self._build_settings_tab(), "Маршрутизация")
+        self.tabs.addTab(self._build_log_tab(), "Журнал")
+        self.tabs.currentChanged.connect(self._fade_tab)
+        lay.addWidget(self.tabs, 1)
         self.setCentralWidget(root)
+
+    def _fade_tab(self, index: int) -> None:
+        """Плавное проявление содержимого вкладки."""
+        page = self.tabs.widget(index)
+        if page is None:
+            return
+        effect = QGraphicsOpacityEffect(page)
+        effect.setOpacity(0.0)
+        page.setGraphicsEffect(effect)
+        anim = QPropertyAnimation(effect, b"opacity", self)
+        anim.setDuration(240)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.start(QPropertyAnimation.DeleteWhenStopped)
+        self._tab_anim = anim
 
     @staticmethod
     def _make_card(caption: str) -> tuple[QFrame, QLabel]:
@@ -696,7 +721,7 @@ def _apply_palette(app: QApplication) -> None:
     pal.setColor(QPalette.Text, QColor("#e2e8f0"))
     pal.setColor(QPalette.Button, QColor("#1e293b"))
     pal.setColor(QPalette.ButtonText, QColor("#e2e8f0"))
-    pal.setColor(QPalette.Highlight, QColor("#2563eb"))
+    pal.setColor(QPalette.Highlight, QColor("#d97706"))
     pal.setColor(QPalette.HighlightedText, QColor("#ffffff"))
     pal.setColor(QPalette.ToolTipBase, QColor("#1e293b"))
     pal.setColor(QPalette.ToolTipText, QColor("#e2e8f0"))
@@ -712,4 +737,17 @@ def main() -> int:
     app.setStyleSheet(STYLESHEET)
     w = MainWindow()
     w.show()
+    # плавное появление окна
+    page = w.centralWidget()
+    if page is not None:
+        eff = QGraphicsOpacityEffect(page)
+        eff.setOpacity(0.0)
+        page.setGraphicsEffect(eff)
+        anim = QPropertyAnimation(eff, b"opacity", w)
+        anim.setDuration(380)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.start(QPropertyAnimation.DeleteWhenStopped)
+        w._startup_anim = anim
     return app.exec()
