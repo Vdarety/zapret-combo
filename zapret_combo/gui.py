@@ -258,9 +258,12 @@ class MainWindow(QMainWindow):
         self.tbl.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tbl.setSelectionMode(QAbstractItemView.SingleSelection)
         self.tbl.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.tbl.setWordWrap(True)
+        self.tbl.setWordWrap(False)
+        self.tbl.setTextElideMode(Qt.ElideRight)
         self.tbl.setAlternatingRowColors(True)
         self.tbl.setShowGrid(False)
+        self.tbl.verticalHeader().setDefaultSectionSize(30)
+        self.tbl.verticalHeader().setSectionResizeMode(QHeaderView.Fixed)
         hh = self.tbl.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         hh.setSectionResizeMode(1, QHeaderView.Stretch)
@@ -300,6 +303,8 @@ class MainWindow(QMainWindow):
             lbl.setObjectName("hint")
             lbl.setWordWrap(True)
             cb = QComboBox()
+            cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            cb.setMinimumContentsLength(18)
             cb.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             self.role_boxes[role] = cb
             grid.addWidget(lbl, 0, col)
@@ -363,7 +368,6 @@ class MainWindow(QMainWindow):
         self.tbl.setRowCount(0)
         for st in self.settings.strategies:
             self._append_row(st["id"], st["name"], st["args"])
-        self.tbl.resizeRowsToContents()
         self._refresh_roles()
 
     def _append_row(self, sid: str, name: str, args: str) -> None:
@@ -378,7 +382,6 @@ class MainWindow(QMainWindow):
         self.tbl.setItem(r, 1, it_args)
         self.tbl.setItem(r, 2, QTableWidgetItem("—"))
         self.tbl.setItem(r, 3, QTableWidgetItem("—"))
-        self.tbl.resizeRowsToContents()
 
     def _refresh_roles(self) -> None:
         items = [
@@ -521,7 +524,6 @@ class MainWindow(QMainWindow):
         for i, r in enumerate(results):
             if i < self.tbl.rowCount():
                 self._set_result_row(i, r)
-        self.tbl.resizeRowsToContents()
         ok_n = sum(1 for r in results if r.get("ok"))
         self._append_log(f"{'OK' if res.get('ok') else 'ОШИБКА'}: проверка: {res.get('message', '')}")
         if not res.get("ok"):

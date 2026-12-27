@@ -6,7 +6,7 @@ from pathlib import Path
 
 APP_NAME = "zapret-combo"
 APP_TITLE = "Zapret Combo"
-APP_VERSION = "0.2.1"
+APP_VERSION = "0.3.0"
 ORG_NAME = "zapret-combo"
 
 # --- Пути zapret ---------------------------------------------------------
