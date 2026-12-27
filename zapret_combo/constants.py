@@ -1,0 +1,93 @@
+"""Общие константы zapret-combo."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+APP_NAME = "zapret-combo"
+APP_TITLE = "Zapret Combo"
+APP_VERSION = "0.1.0"
+ORG_NAME = "zapret-combo"
+
+# --- Пути zapret ---------------------------------------------------------
+# По умолчанию /opt/zapret (как в zapret-git и install_easy.sh).
+ZAPRET_HOME = Path(os.environ.get("ZAPRET_COMBO_ZAPRET_HOME", "/opt/zapret"))
+ZAPRET_CONFIG = ZAPRET_HOME / "config"
+ZAPRET_CONFIG_BACKUP = ZAPRET_HOME / "config.zapret-combo.bak"
+ZAPRET_INIT = ZAPRET_HOME / "init.d" / "sysv" / "zapret"
+ZAPRET_NFQWS = ZAPRET_HOME / "nfq" / "nfqws"
+ZAPRET_CUSTOM_DIR = ZAPRET_HOME / "init.d" / "sysv" / "custom.d"
+
+SERVICE_NAME = "zapret"
+
+CUSTOM_SCRIPT_NAME = "50-zapret-combo"
+CUSTOM_SCRIPT_PATH = ZAPRET_CUSTOM_DIR / CUSTOM_SCRIPT_NAME
+# Файлы, которые могли остаться от ручной настройки/старых версий.
+# Их нельзя оставлять в custom.d: zapret выполняет ВСЕ файлы из каталога.
+LEGACY_SCRIPT_NAMES = (
+    "50-throne-direct",
+    "50-throne-direct.bak",
+    "50-throne-direct.pre-zapret-combo",
+)
+
+# --- Служебные каталоги ------------------------------------------------
+STATE_DIR = Path(os.environ.get("ZAPRET_COMBO_STATE_DIR", "/etc/zapret-combo"))
+BACKUP_DIR = STATE_DIR / "backup"
+HELPER_INSTALL_PATH = Path("/usr/libexec/zapret-combo-helper")
+
+USER_CONFIG_DIR = (
+    Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / APP_NAME
+)
+USER_SETTINGS_FILE = USER_CONFIG_DIR / "settings.json"
+
+# --- Метки пакетов (nf_tables) -----------------------------------------
+DESYNC_MARK = 0x40000000
+DESYNC_MARK_POSTNAT = 0x20000000
+FILTER_MARK = 0x10000000
+THRONE_BYPASS_MARK = 0x00002024
+DIRECT_MARK = FILTER_MARK | THRONE_BYPASS_MARK  # 0x10002024
+FRESH_MARK_MASK = 0x00002027
+
+# Метка, по которой узнаём сгенерированные нами файлы.
+MANAGED_MARKER = "zapret-combo managed file"
+
+# --- Проверенные настройки по умолчанию --------------------------------
+# Диапазоны, которые идут напрямую через zapret (в обход Throne).
+# Это адреса Google/YouTube и Discord (Cloudflare).
+# Диапазон 74.125.0.0/16 намеренно исключён: на нём прямой TLS зависает.
+DEFAULT_DIRECT_SUBNETS: tuple[str, ...] = (
+    "142.250.0.0/15",
+    "172.217.0.0/16",
+    "192.178.0.0/15",
+    "216.58.192.0/19",
+    "173.194.0.0/16",
+    "108.177.0.0/17",
+    "209.85.128.0/17",
+    "172.253.0.0/16",
+    "64.233.160.0/19",
+    "72.14.192.0/18",
+    "66.249.64.0/19",
+    "162.159.128.0/24",
+    "162.159.129.0/24",
+    "162.159.130.0/24",
+    "162.159.133.0/24",
+    "162.159.134.0/24",
+    "162.159.135.0/24",
+    "162.159.136.0/24",
+    "162.159.137.0/24",
+    "162.159.138.0/24",
+)
+
+# Хосты, для которых используется альтернативная стратегия hostfakesplit
+# (она открывает youtubei.googleapis.com и youtube.googleapis.com).
+DEFAULT_HOSTFAKESPLIT_DOMAINS: tuple[str, ...] = (
+    "youtubei.googleapis.com",
+    "youtube.googleapis.com",
+)
+
+SETTINGS_HINT = (
+    "Прямые диапазоны идут в обход Throne через zapret (nfqws). "
+    "Остальной трафик продолжает идти через Throne. "
+    "Домены из второго списка обрабатываются стратегией hostfakesplit "
+    "(нужна для API YouTube). После изменения нажмите «Применить настройки»."
+)

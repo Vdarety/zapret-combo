@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zapret-combo"
+version = "0.1.0"
+description = "GUI-менеджер связки Throne + zapret для обхода DPI-блокировок (YouTube, Discord, Google)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = ["PySide6>=6.5"]
+authors = [{ name = "zapret-combo contributors" }]
+keywords = ["zapret", "throne", "dpi", "gui", "linux"]
+
+[project.scripts]
+zapret-combo = "zapret_combo.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["zapret_combo*"]

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Zapret Combo
+Name[ru]=Zapret Combo
+Comment=GUI-менеджер связки Throne + zapret
+Comment[en]=Throne + zapret combo manager
+Exec=zapret-combo gui
+Icon=zapret-combo
+Terminal=false
+Categories=Network;Utility;
+StartupNotify=true
