@@ -5,11 +5,13 @@ import sys
 from typing import Any, Callable
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QIcon
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QComboBox,
+    QFrame,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -20,6 +22,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QSystemTrayIcon,
     QTableWidget,
     QTableWidgetItem,
@@ -33,10 +36,91 @@ from .constants import APP_NAME, APP_TITLE, APP_VERSION, SETTINGS_HINT
 from .settings import Settings, SettingsError
 from .strategies import ROLES, ROLE_LABELS, default_strategies_list, validate_args
 
-BADGE_OK = "background-color:#166534; color:#dcfce7; padding:5px 12px; border-radius:7px; font-weight:600;"
-BADGE_OFF = "background-color:#7f1d1d; color:#fee2e2; padding:5px 12px; border-radius:7px; font-weight:600;"
-BADGE_WARN = "background-color:#78350f; color:#fef3c7; padding:5px 12px; border-radius:7px; font-weight:600;"
-MUTED = "color:#9ca3af;"
+STYLESHEET = """
+QMainWindow, QWidget#root { background-color: #0f172a; }
+QWidget#page { background-color: #111c33; }
+QLabel { background: transparent; }
+QLabel#title { font-size: 22px; font-weight: 700; color: #f8fafc; }
+QLabel#subtitle { color: #94a3b8; }
+QLabel#hint { color: #94a3b8; }
+QLabel#badgeOk {
+    background: #166534; color: #dcfce7; padding: 6px 14px;
+    border-radius: 8px; font-weight: 600;
+}
+QLabel#badgeOff {
+    background: #7f1d1d; color: #fee2e2; padding: 6px 14px;
+    border-radius: 8px; font-weight: 600;
+}
+QLabel#badgeWarn {
+    background: #78350f; color: #fef3c7; padding: 6px 14px;
+    border-radius: 8px; font-weight: 600;
+}
+QFrame#card {
+    background: #1e293b; border: 1px solid #334155; border-radius: 10px;
+}
+QLabel#cardCaption { color: #94a3b8; font-size: 11px; }
+QLabel#cardValue { color: #f8fafc; font-size: 15px; font-weight: 600; }
+QPushButton {
+    background: #1e293b; border: 1px solid #334155; border-radius: 8px;
+    padding: 8px 14px; color: #e2e8f0;
+}
+QPushButton:hover { background: #273449; border-color: #475569; }
+QPushButton:pressed { background: #0f172a; }
+QPushButton:disabled { color: #64748b; border-color: #1e293b; }
+QPushButton#primary {
+    background: #2563eb; border-color: #2563eb; color: #ffffff; font-weight: 600;
+}
+QPushButton#primary:hover { background: #1d4ed8; border-color: #1d4ed8; }
+QPushButton#primary:disabled { background: #1e3a8a; border-color: #1e3a8a; color: #93c5fd; }
+QTabWidget::pane {
+    border: 1px solid #334155; border-radius: 10px; background: #111c33; top: -1px;
+}
+QTabBar::tab {
+    background: transparent; color: #94a3b8; padding: 8px 16px; border: none;
+}
+QTabBar::tab:selected { color: #f8fafc; border-bottom: 2px solid #3b82f6; }
+QTabBar::tab:hover { color: #cbd5e1; }
+QTableWidget {
+    background: #0f172a; alternate-background-color: #14203a;
+    border: 1px solid #334155; border-radius: 8px; gridline-color: #1e293b;
+    selection-background-color: #1d4ed8; selection-color: #ffffff;
+}
+QHeaderView::section {
+    background: #1e293b; color: #cbd5e1; padding: 6px 8px; border: none;
+    border-bottom: 1px solid #334155; font-weight: 600;
+}
+QPlainTextEdit, QLineEdit, QComboBox {
+    background: #0f172a; border: 1px solid #334155; border-radius: 8px;
+    padding: 6px 8px; color: #e2e8f0; selection-background-color: #1d4ed8;
+}
+QComboBox QAbstractItemView {
+    background: #1e293b; border: 1px solid #334155;
+    selection-background-color: #1d4ed8; color: #e2e8f0;
+}
+QGroupBox {
+    border: 1px solid #334155; border-radius: 10px; margin-top: 10px;
+    padding: 10px; background: #111c33;
+}
+QGroupBox::title {
+    subcontrol-origin: margin; left: 12px; padding: 0 6px; color: #94a3b8;
+}
+QProgressBar {
+    border: 1px solid #334155; border-radius: 8px; background: #0f172a;
+    text-align: center; height: 18px; color: #e2e8f0;
+}
+QProgressBar::chunk { background: #2563eb; border-radius: 7px; }
+QScrollBar:vertical { background: #0f172a; width: 10px; margin: 0; }
+QScrollBar::handle:vertical { background: #334155; border-radius: 5px; min-height: 24px; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
+QScrollBar:horizontal { background: #0f172a; height: 10px; margin: 0; }
+QScrollBar::handle:horizontal { background: #334155; border-radius: 5px; min-width: 24px; }
+"""
+
+
+def _mono() -> QFont:
+    f = QFont("monospace")
+    f.setStyleHint(QFont.TypeWriter)
+    return f
 
 
 class Worker(QThread):
@@ -58,52 +142,75 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(f"{APP_TITLE} {APP_VERSION}")
-        self.resize(900, 680)
+        self.resize(980, 720)
         self.settings = Settings.load()
         self._worker: Worker | None = None
         self._test_worker: Worker | None = None
         self._tray: QSystemTrayIcon | None = None
+        self._poll = QTimer(self)
+        self._poll.setInterval(700)
+        self._poll.timeout.connect(self._poll_progress)
         self._build_ui()
         self._setup_tray()
         self.refresh_status()
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.refresh_status)
-        self._timer.start(4000)
+        self._timer.start(5000)
 
     # ---------- UI ----------
     def _build_ui(self) -> None:
         root = QWidget(self)
+        root.setObjectName("root")
         lay = QVBoxLayout(root)
-        lay.setContentsMargins(14, 12, 14, 12)
-        lay.setSpacing(10)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(12)
 
         head = QHBoxLayout()
         title = QLabel(APP_TITLE)
-        title.setStyleSheet("font-size:20px; font-weight:700;")
+        title.setObjectName("title")
         head.addWidget(title)
+        sub = QLabel(f"версия {APP_VERSION}")
+        sub.setObjectName("subtitle")
+        head.addWidget(sub, 0, Qt.AlignBottom)
         head.addStretch(1)
         self.status_badge = QLabel("…")
-        self.status_badge.setStyleSheet(BADGE_WARN)
+        self.status_badge.setObjectName("badgeWarn")
         head.addWidget(self.status_badge)
         lay.addLayout(head)
 
-        self.state_details = QLabel("")
-        self.state_details.setStyleSheet(MUTED)
-        lay.addWidget(self.state_details)
+        cards = QHBoxLayout()
+        cards.setSpacing(10)
+        self._cards: dict[str, QLabel] = {}
+        for key, caption in (
+            ("service", "СЕРВИС ZAPRET"),
+            ("nfqws", "NFQWS"),
+            ("tunnel", "ТУННЕЛЬ"),
+            ("config", "НАСТРОЙКИ"),
+        ):
+            frame, val = self._make_card(caption)
+            self._cards[key] = val
+            cards.addWidget(frame, 1)
+        lay.addLayout(cards)
 
         btns = QHBoxLayout()
+        btns.setSpacing(8)
         self.btn_toggle = QPushButton("Включить zapret")
-        self.btn_toggle.setMinimumHeight(34)
+        self.btn_toggle.setObjectName("primary")
+        self.btn_toggle.setMinimumHeight(36)
         self.btn_toggle.clicked.connect(self.toggle_service)
         self.btn_apply = QPushButton("Применить настройки")
-        self.btn_apply.setMinimumHeight(34)
+        self.btn_apply.setMinimumHeight(36)
         self.btn_apply.clicked.connect(self.apply_settings)
         self.btn_restore = QPushButton("Откатить")
+        self.btn_restore.setMinimumHeight(36)
         self.btn_restore.clicked.connect(self.restore_config)
         self.btn_refresh = QPushButton("Обновить")
+        self.btn_refresh.setMinimumHeight(36)
         self.btn_refresh.clicked.connect(self.refresh_status)
-        for b in (self.btn_toggle, self.btn_apply, self.btn_restore, self.btn_refresh):
+        for b in (self.btn_toggle, self.btn_apply, self.btn_restore):
             btns.addWidget(b)
+        btns.addStretch(1)
+        btns.addWidget(self.btn_refresh)
         lay.addLayout(btns)
 
         tabs = QTabWidget()
@@ -113,38 +220,64 @@ class MainWindow(QMainWindow):
         lay.addWidget(tabs, 1)
         self.setCentralWidget(root)
 
+    @staticmethod
+    def _make_card(caption: str) -> tuple[QFrame, QLabel]:
+        frame = QFrame()
+        frame.setObjectName("card")
+        l = QVBoxLayout(frame)
+        l.setContentsMargins(12, 8, 12, 10)
+        l.setSpacing(2)
+        cap = QLabel(caption)
+        cap.setObjectName("cardCaption")
+        val = QLabel("—")
+        val.setObjectName("cardValue")
+        l.addWidget(cap)
+        l.addWidget(val)
+        return frame, val
+
     def _build_strategies_tab(self) -> QWidget:
         w = QWidget()
+        w.setObjectName("page")
         lay = QVBoxLayout(w)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(10)
 
         info = QLabel(
             "Проверка запускает каждую стратегию в изолированной таблице nftables "
             "(боевой конфиг не меняется) и смотрит, открывается ли TLS к тестовым хостам. "
-            "Затем назначьте рабочие стратегии ролям и нажмите «Применить настройки»."
+            "Затем назначьте рабочие стратегии ролям и нажмите «Применить настройки». "
+            "Наведите на строку, чтобы увидеть детали по хостам."
         )
+        info.setObjectName("hint")
         info.setWordWrap(True)
-        info.setStyleSheet(MUTED)
         lay.addWidget(info)
 
-        self.tbl = QTableWidget(0, 5)
-        self.tbl.setHorizontalHeaderLabels(["Стратегия", "Аргументы", "Результат", "Успех", "Роль"])
+        self.tbl = QTableWidget(0, 4)
+        self.tbl.setHorizontalHeaderLabels(["Стратегия", "Аргументы", "Проверка", "Успех"])
         self.tbl.verticalHeader().setVisible(False)
         self.tbl.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.tbl.setSelectionMode(QAbstractItemView.SingleSelection)
         self.tbl.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.tbl.setWordWrap(True)
+        self.tbl.setAlternatingRowColors(True)
+        self.tbl.setShowGrid(False)
         hh = self.tbl.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         hh.setSectionResizeMode(1, QHeaderView.Stretch)
-        hh.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.Interactive)
         hh.setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        hh.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        self.tbl.setColumnWidth(2, 200)
         lay.addWidget(self.tbl, 1)
 
         self.progress = QProgressBar()
         self.progress.setVisible(False)
+        self.progress.setFormat("%v/%m")
         lay.addWidget(self.progress)
 
         row = QHBoxLayout()
+        row.setSpacing(8)
         self.btn_test = QPushButton("Проверить все стратегии")
+        self.btn_test.setObjectName("primary")
         self.btn_test.clicked.connect(self.test_strategies)
         self.btn_add = QPushButton("Добавить")
         self.btn_add.clicked.connect(self.add_strategy)
@@ -157,19 +290,21 @@ class MainWindow(QMainWindow):
         row.addStretch(1)
         lay.addLayout(row)
 
-        roles_box = QGroupBox("Назначение ролей (какая стратегия применяется)")
-        rl = QHBoxLayout(roles_box)
+        roles_box = QGroupBox("Назначение ролей — какие стратегии попадают в конфиг zapret")
+        grid = QGridLayout(roles_box)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(6)
         self.role_boxes: dict[str, QComboBox] = {}
-        for role in ROLES:
-            col = QVBoxLayout()
+        for col, role in enumerate(ROLES):
             lbl = QLabel(ROLE_LABELS.get(role, role))
+            lbl.setObjectName("hint")
             lbl.setWordWrap(True)
-            col.addWidget(lbl)
             cb = QComboBox()
-            cb.setMinimumWidth(220)
+            cb.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             self.role_boxes[role] = cb
-            col.addWidget(cb)
-            rl.addLayout(col)
+            grid.addWidget(lbl, 0, col)
+            grid.addWidget(cb, 1, col)
+            grid.setColumnStretch(col, 1)
         lay.addWidget(roles_box)
 
         self._fill_table()
@@ -177,40 +312,49 @@ class MainWindow(QMainWindow):
 
     def _build_settings_tab(self) -> QWidget:
         w = QWidget()
+        w.setObjectName("page")
         lay = QVBoxLayout(w)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(10)
 
         g0 = QGroupBox("Тестовые хосты для проверки стратегий (по одному на строку)")
         l0 = QVBoxLayout(g0)
         self.ed_hosts = QPlainTextEdit("\n".join(self.settings.test_hosts))
-        self.ed_hosts.setMaximumHeight(80)
+        self.ed_hosts.setFont(_mono())
+        self.ed_hosts.setMaximumHeight(76)
         l0.addWidget(self.ed_hosts)
         lay.addWidget(g0)
 
-        g1 = QGroupBox("Прямые диапазоны IPv4 (в обход Throne, через zapret)")
+        g1 = QGroupBox("Прямые диапазоны IPv4 (в обход туннеля, через zapret)")
         l1 = QVBoxLayout(g1)
         self.ed_subnets = QPlainTextEdit("\n".join(self.settings.direct_subnets))
+        self.ed_subnets.setFont(_mono())
         self.ed_subnets.setPlaceholderText("один CIDR на строку, например 142.250.0.0/15")
         l1.addWidget(self.ed_subnets)
         lay.addWidget(g1, 3)
 
-        g2 = QGroupBox("Домены для альтернативной стратегии (роль «TLS 443 — для списка доменов»)")
+        g2 = QGroupBox("Домены для альтернативной стратегии")
         l2 = QVBoxLayout(g2)
         self.ed_domains = QPlainTextEdit("\n".join(self.settings.hostfakesplit_domains))
+        self.ed_domains.setFont(_mono())
         self.ed_domains.setPlaceholderText("один домен на строку, например youtubei.googleapis.com")
         l2.addWidget(self.ed_domains)
         lay.addWidget(g2, 1)
 
         hint = QLabel(SETTINGS_HINT)
+        hint.setObjectName("hint")
         hint.setWordWrap(True)
-        hint.setStyleSheet(MUTED)
         lay.addWidget(hint)
         return w
 
     def _build_log_tab(self) -> QWidget:
         w = QWidget()
+        w.setObjectName("page")
         lay = QVBoxLayout(w)
+        lay.setContentsMargins(12, 12, 12, 12)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
+        self.log.setFont(_mono())
         lay.addWidget(self.log)
         return w
 
@@ -219,6 +363,7 @@ class MainWindow(QMainWindow):
         self.tbl.setRowCount(0)
         for st in self.settings.strategies:
             self._append_row(st["id"], st["name"], st["args"])
+        self.tbl.resizeRowsToContents()
         self._refresh_roles()
 
     def _append_row(self, sid: str, name: str, args: str) -> None:
@@ -226,10 +371,14 @@ class MainWindow(QMainWindow):
         self.tbl.insertRow(r)
         it_name = QTableWidgetItem(name)
         it_name.setData(Qt.UserRole, sid)
+        it_args = QTableWidgetItem(args)
+        it_args.setFont(_mono())
+        it_args.setToolTip(args)
         self.tbl.setItem(r, 0, it_name)
-        self.tbl.setItem(r, 1, QTableWidgetItem(args))
+        self.tbl.setItem(r, 1, it_args)
         self.tbl.setItem(r, 2, QTableWidgetItem("—"))
         self.tbl.setItem(r, 3, QTableWidgetItem("—"))
+        self.tbl.resizeRowsToContents()
 
     def _refresh_roles(self) -> None:
         items = [
@@ -238,12 +387,14 @@ class MainWindow(QMainWindow):
         ]
         for role, cb in self.role_boxes.items():
             cur = self.settings.roles.get(role)
+            cb.blockSignals(True)
             cb.clear()
             for sid, name in items:
                 cb.addItem(name, sid)
             idx = cb.findData(cur)
             if idx >= 0:
                 cb.setCurrentIndex(idx)
+            cb.blockSignals(False)
 
     def _table_strategies(self) -> list[dict[str, str]]:
         out = []
@@ -302,19 +453,21 @@ class MainWindow(QMainWindow):
         self.progress.setVisible(True)
         self.progress.setRange(0, len(strategies))
         self.progress.setValue(0)
+        self.progress.setFormat("проверяется… (%v/%m)")
         for r in range(self.tbl.rowCount()):
-            self.tbl.item(r, 2).setText("…")
-            self.tbl.item(r, 3).setText("")
+            it = self.tbl.item(r, 2)
+            it.setText("…")
+            it.setForeground(QColor("#94a3b8"))
+            it.setToolTip("")
+            self.tbl.item(r, 3).setText("—")
+            self.tbl.item(r, 3).setForeground(QColor("#94a3b8"))
         self._append_log(f"— проверка {len(strategies)} стратегий на {len(hosts)} хостах…")
 
         w = Worker(lambda: client.call_test_strategies(strategies, hosts), self)
         w.done.connect(self._on_test_done)
         self._test_worker = w
         w.start()
-
-        self._poll = QTimer(self)
-        self._poll.timeout.connect(self._poll_progress)
-        self._poll.start(700)
+        self._poll.start()
 
     def _poll_progress(self) -> None:
         prog = client.read_progress()
@@ -332,31 +485,48 @@ class MainWindow(QMainWindow):
         cnt = res.get("ok_count", 0)
         tot = res.get("total", 0)
         probes = res.get("probes") or []
-        detail = "; ".join(
-            f"{p.get('host')}: {'ok' if p.get('ok') else p.get('err', 'fail')}" for p in probes
+        errs = [
+            f"{p.get('host')}: {p.get('err') or 'fail'}"
+            for p in probes
+            if not p.get("ok")
+        ]
+        it_chk = self.tbl.item(row, 2)
+        if ok:
+            it_chk.setText("OK")
+            it_chk.setForeground(QColor("#22c55e"))
+        elif errs:
+            text = errs[0] + (f"  (+{len(errs) - 1})" if len(errs) > 1 else "")
+            it_chk.setText(text)
+            it_chk.setForeground(QColor("#f87171"))
+        else:
+            it_chk.setText(str(res.get("error") or "ошибка"))
+            it_chk.setForeground(QColor("#f87171"))
+        it_chk.setToolTip(
+            "\n".join(
+                f"{p.get('host')} — {'ok' if p.get('ok') else p.get('err')}"
+                for p in probes
+            )
+            or str(it_chk.text())
         )
-        self.tbl.item(row, 2).setText(detail or res.get("error", "—"))
-        it = self.tbl.item(row, 3)
-        it.setText(f"{cnt}/{tot}")
-        it.setForeground(QColor("#22c55e" if ok else "#ef4444"))
+        it_cnt = self.tbl.item(row, 3)
+        it_cnt.setText(f"{cnt}/{tot}")
+        it_cnt.setForeground(QColor("#22c55e" if ok else "#ef4444"))
 
     def _on_test_done(self, res: dict) -> None:
-        if getattr(self, "_poll", None) is not None:
-            self._poll.stop()
+        self._poll.stop()
         self.btn_test.setEnabled(True)
         self.progress.setVisible(False)
-        self.progress.setFormat("%v/%m")
         data = res.get("data") or {}
         results = data.get("results") or []
         for i, r in enumerate(results):
             if i < self.tbl.rowCount():
                 self._set_result_row(i, r)
+        self.tbl.resizeRowsToContents()
         ok_n = sum(1 for r in results if r.get("ok"))
         self._append_log(f"{'OK' if res.get('ok') else 'ОШИБКА'}: проверка: {res.get('message', '')}")
         if not res.get("ok"):
             QMessageBox.warning(self, APP_TITLE, res.get("message", "ошибка проверки"))
         elif ok_n:
-            # предложить назначить первую полностью рабочую стратегию ролям
             good = next((r for r in results if r.get("ok")), None)
             if good and QMessageBox.question(
                 self, APP_TITLE,
@@ -425,23 +595,37 @@ class MainWindow(QMainWindow):
         active = bool(st.get("service_active"))
         if active:
             self.status_badge.setText("zapret ВКЛЮЧЁН")
-            self.status_badge.setStyleSheet(BADGE_OK)
+            self.status_badge.setObjectName("badgeOk")
         else:
             self.status_badge.setText("zapret ВЫКЛЮЧЕН")
-            self.status_badge.setStyleSheet(BADGE_OFF)
+            self.status_badge.setObjectName("badgeOff")
+        self.status_badge.style().unpolish(self.status_badge)
+        self.status_badge.style().polish(self.status_badge)
+
         if st.get("warp_active"):
             tunnel = "WARP"
         elif st.get("throne_tun"):
             tunnel = "Throne"
         else:
             tunnel = "нет"
-        bits = [
-            "автозапуск: " + ("да" if st.get("service_enabled") else "нет"),
-            "nfqws: " + ("работает" if st.get("nfqws_running") else "нет"),
-            "туннель: " + tunnel,
-            "настройки: " + ("применены" if st.get("custom_installed") else "не применены"),
-        ]
-        self.state_details.setText("  •  ".join(bits))
+
+        self._cards["service"].setText("Включён" if active else "Выключен")
+        self._cards["service"].setStyleSheet(
+            "color:#4ade80;" if active else "color:#f87171;"
+        )
+        self._cards["nfqws"].setText("работает" if st.get("nfqws_running") else "нет")
+        self._cards["nfqws"].setStyleSheet(
+            "color:#4ade80;" if st.get("nfqws_running") else "color:#f87171;"
+        )
+        self._cards["tunnel"].setText(tunnel)
+        self._cards["tunnel"].setStyleSheet(
+            "color:#4ade80;" if tunnel != "нет" else "color:#fbbf24;"
+        )
+        self._cards["config"].setText("применены" if st.get("custom_installed") else "не применены")
+        self._cards["config"].setStyleSheet(
+            "color:#4ade80;" if st.get("custom_installed") else "color:#fbbf24;"
+        )
+
         self.btn_toggle.setText("Выключить zapret" if active else "Включить zapret")
         if self._tray is not None:
             self._tray.setToolTip(f"{APP_TITLE}: {'ВКЛ' if active else 'выкл'}")
@@ -481,10 +665,29 @@ class MainWindow(QMainWindow):
         self._run("откат конфигурации (нужен пароль)", lambda: client.call("restore"))
 
 
+def _apply_palette(app: QApplication) -> None:
+    pal = app.palette()
+    pal.setColor(QPalette.Window, QColor("#0f172a"))
+    pal.setColor(QPalette.WindowText, QColor("#e2e8f0"))
+    pal.setColor(QPalette.Base, QColor("#0f172a"))
+    pal.setColor(QPalette.AlternateBase, QColor("#14203a"))
+    pal.setColor(QPalette.Text, QColor("#e2e8f0"))
+    pal.setColor(QPalette.Button, QColor("#1e293b"))
+    pal.setColor(QPalette.ButtonText, QColor("#e2e8f0"))
+    pal.setColor(QPalette.Highlight, QColor("#2563eb"))
+    pal.setColor(QPalette.HighlightedText, QColor("#ffffff"))
+    pal.setColor(QPalette.ToolTipBase, QColor("#1e293b"))
+    pal.setColor(QPalette.ToolTipText, QColor("#e2e8f0"))
+    app.setPalette(pal)
+
+
 def main() -> int:
     app = QApplication(sys.argv)
+    app.setStyle("Fusion")
     app.setApplicationName(APP_NAME)
     app.setDesktopFileName(APP_NAME)
+    _apply_palette(app)
+    app.setStyleSheet(STYLESHEET)
     w = MainWindow()
     w.show()
     return app.exec()
