@@ -83,6 +83,7 @@ def collect() -> dict:
         "config_present": config_present(),
         "backup_present": has_backup(),
         "throne_tun": Path("/sys/class/net/throne-tun").exists(),
+        "warp_active": Path("/sys/class/net/CloudflareWARP").exists(),
         "pkexec_available": bool(shutil.which("pkexec")),
         "sudo_available": bool(shutil.which("sudo")),
         "is_root": os.geteuid() == 0,

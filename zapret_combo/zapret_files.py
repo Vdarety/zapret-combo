@@ -14,51 +14,113 @@ from .constants import (
     DIRECT_MARK,
     FILTER_MARK,
     MANAGED_MARKER,
-    THRONE_BYPASS_MARK,
+    NFQWS_EXTRA_MARK,
+    WARP_BYPASS_MARK,
+    WARP_RULE_MASK,
+    WARP_RULE_PRIORITY,
+    WARP_TABLE,
 )
 from .settings import Settings
 from .strategies import ROLE_HTTP, ROLE_TLS, ROLE_TLS_ALT
 
+WARP_COMMENT = "zapret-combo-warp-bypass"
+WARP_INPUT_COMMENT = "zapret-combo-warp-established"
+
 _CUSTOM_TEMPLATE = """# @MARKER@ (не редактируйте вручную — файл перезаписывается)
 #
-# Схема «Throne + zapret»:
-# Throne (sing-box) заворачивает исходящий IPv4 TCP/UDP в свой TUN и проксирует.
-# Его правила nftables пропускают дальше пакеты с меткой 0x2024
-# ("meta mark & 0x00002025 == 0x00002024"), а ip rule пропускает таблицу 2022.
+# Схема «прямой обход + туннель»:
+# весь обычный трафик идёт через туннель (Throne/sing-box или Cloudflare WARP),
+# а трафик к Google/YouTube и Discord идёт НАПРЯМУЮ через nfqws (zapret).
 #
-# Этот скрипт помечает трафик к Google/YouTube и Discord меткой
-# FILTER_MARK (0x10000000) + 0x2024 (обход Throne), чтобы он шёл напрямую
-# через nfqws (zapret). Пакеты, сгенерированные самим nfqws (DESYNC_MARK),
-# тоже получают 0x2024, чтобы Throne их не перехватывал.
+# Обход туннеля делается метками, которые понимают сами туннели:
+#   * Throne: nft-цепочки пропускают пакеты с меткой 0x2024
+#     ("meta mark & 0x00002025 == 0x00002024"), ip rule не использует таблицу 2022;
+#   * WARP: ip rule "not from all fwmark 0x100cf lookup 65743" и собственный
+#     firewall с policy drop — поэтому добавляем своё правило маршрутизации
+#     (fwmark 0x100cf/0x100cf -> main) и accept в цепочке WARP.
+#
+# Прямые пакеты получают FILTER_MARK (0x10000000, для nfqws) + обе метки обхода.
+# Пакеты, сгенерированные самим nfqws (DESYNC_MARK), тоже получают метки обхода.
 
 ZDIRECT_SUBNETS4="@SUBNETS@"
 ZDIRECT_MARK="@DIRECT_MARK@"
-THRONE_BYPASS_MARK="@BYPASS_MARK@"
+NFQWS_EXTRA_MARK="@NFQWS_EXTRA_MARK@"
+WARP_BYPASS_MARK="@BYPASS_MARK@"
+WARP_RULE_MASK="@RULE_MASK@"
+WARP_RULE_PRIORITY=@RULE_PRIORITY@
+
+# Маршрут для локально сгенерированных пакетов выбирается ДО nft-хука output,
+# поэтому одной метки мало: нужны правила маршрутизации по адресату (to <cidr>).
+# Правило по fwmark оставляем для сокетов с SO_MARK и для пакетов самого nfqws.
+zapret_combo_warp_rule_del()
+{
+	local net
+	while ip rule del fwmark $WARP_BYPASS_MARK/$WARP_RULE_MASK lookup main priority $WARP_RULE_PRIORITY 2>/dev/null; do :; done
+	for net in $ZDIRECT_SUBNETS4; do
+		while ip rule del to $net lookup main priority $WARP_RULE_PRIORITY 2>/dev/null; do :; done
+	done
+}
+
+zapret_combo_warp_rule_add()
+{
+	local net
+	zapret_combo_warp_rule_del
+	ip rule add fwmark $WARP_BYPASS_MARK/$WARP_RULE_MASK lookup main priority $WARP_RULE_PRIORITY 2>/dev/null
+	for net in $ZDIRECT_SUBNETS4; do
+		ip rule add to $net lookup main priority $WARP_RULE_PRIORITY 2>/dev/null
+	done
+}
+
+zapret_combo_warp_accept_del()
+{
+	local h
+	for h in $(nft -a list chain inet @WARP_TABLE@ output 2>/dev/null | sed -n 's/.*@WARP_COMMENT@.*handle \\([0-9]*\\).*/\\1/p'); do
+		nft delete rule inet @WARP_TABLE@ output handle $h 2>/dev/null
+	done
+	for h in $(nft -a list chain inet @WARP_TABLE@ input 2>/dev/null | sed -n 's/.*@WARP_INPUT_COMMENT@.*handle \\([0-9]*\\).*/\\1/p'); do
+		nft delete rule inet @WARP_TABLE@ input handle $h 2>/dev/null
+	done
+}
+
+zapret_combo_warp_accept_add()
+{
+	nft list table inet @WARP_TABLE@ >/dev/null 2>&1 || return 0
+	zapret_combo_warp_accept_del
+	# прямой трафик уходит через wlan0 -> его ответы приходят мимо WARP,
+	# а в цепочке input у WARP политика drop.
+	nft insert rule inet @WARP_TABLE@ input ct state established,related accept comment @WARP_INPUT_COMMENT@ 2>/dev/null
+	nft insert rule inet @WARP_TABLE@ output "meta mark & $WARP_RULE_MASK == $WARP_BYPASS_MARK accept comment \"@WARP_COMMENT@\"" 2>/dev/null
+}
 
 zapret_custom_firewall_nft()
 {
-\tlocal subnets dm="${DESYNC_MARK:-0x40000000}"
+	local subnets dm="${DESYNC_MARK:-0x40000000}"
 
-\tnft_create_set zdirect "type ipv4_addr; size 65536; flags interval; auto-merge;"
-\tnft_flush_set zdirect
-\tif [ -n "$ZDIRECT_SUBNETS4" ]; then
-\t\tmake_comma_list subnets $ZDIRECT_SUBNETS4
-\t\tnft_add_set_element zdirect "$subnets"
-\tfi
+	nft_create_set zdirect "type ipv4_addr; size 65536; flags interval; auto-merge;"
+	nft_flush_set zdirect
+	if [ -n "$ZDIRECT_SUBNETS4" ]; then
+		make_comma_list subnets $ZDIRECT_SUBNETS4
+		nft_add_set_element zdirect "$subnets"
+	fi
 
-\tnft add chain inet $ZAPRET_NFT_TABLE zdirect '{ type route hook output priority raw; policy accept; }' 2>/dev/null
-\tnft flush chain inet $ZAPRET_NFT_TABLE zdirect
+	nft add chain inet $ZAPRET_NFT_TABLE zdirect '{ type route hook output priority raw; policy accept; }' 2>/dev/null
+	nft flush chain inet $ZAPRET_NFT_TABLE zdirect
 
-\tnft_add_rule zdirect "meta mark & $dm != 0 meta mark set meta mark | $THRONE_BYPASS_MARK return comment \\"nfqws generated: bypass throne\\""
-\tif [ -n "$ZDIRECT_SUBNETS4" ]; then
-\t\tnft_add_rule zdirect "meta mark & 0x00002027 == 0 ip daddr @zdirect meta l4proto tcp tcp dport { 80, 443 } meta mark set meta mark | $ZDIRECT_MARK counter comment \\"direct via zapret\\""
-\tfi
+	nft_add_rule zdirect "meta mark & $dm != 0 meta mark set meta mark | $NFQWS_EXTRA_MARK return comment \\"nfqws generated: bypass tunnel\\""
+	if [ -n "$ZDIRECT_SUBNETS4" ]; then
+		nft_add_rule zdirect "meta mark & $WARP_RULE_MASK != $WARP_BYPASS_MARK ip daddr @zdirect meta l4proto tcp tcp dport { 80, 443 } meta mark set meta mark | $ZDIRECT_MARK counter comment \\"direct via zapret\\""
+	fi
+
+	zapret_combo_warp_rule_add
+	zapret_combo_warp_accept_add
 }
 
 zapret_custom_firewall_nft_flush()
 {
-\tnft delete chain inet $ZAPRET_NFT_TABLE zdirect 2>/dev/null
-\tnft_del_set zdirect 2>/dev/null
+	nft delete chain inet $ZAPRET_NFT_TABLE zdirect 2>/dev/null
+	nft_del_set zdirect 2>/dev/null
+	zapret_combo_warp_accept_del
+	zapret_combo_warp_rule_del
 }
 """
 
@@ -71,7 +133,13 @@ def render_custom_script(settings: Settings) -> str:
         _CUSTOM_TEMPLATE.replace("@MARKER@", MANAGED_MARKER)
         .replace("@SUBNETS@", " ".join(settings.direct_subnets))
         .replace("@DIRECT_MARK@", f"{DIRECT_MARK:#x}")
-        .replace("@BYPASS_MARK@", f"{THRONE_BYPASS_MARK:#010x}")
+        .replace("@NFQWS_EXTRA_MARK@", f"{NFQWS_EXTRA_MARK:#x}")
+        .replace("@BYPASS_MARK@", f"{WARP_BYPASS_MARK:#x}")
+        .replace("@RULE_MASK@", f"{WARP_RULE_MASK:#x}")
+        .replace("@RULE_PRIORITY@", str(WARP_RULE_PRIORITY))
+        .replace("@WARP_TABLE@", WARP_TABLE)
+        .replace("@WARP_COMMENT@", WARP_COMMENT)
+        .replace("@WARP_INPUT_COMMENT@", WARP_INPUT_COMMENT)
     )
 
 

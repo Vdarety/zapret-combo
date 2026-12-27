@@ -6,7 +6,7 @@ from pathlib import Path
 
 APP_NAME = "zapret-combo"
 APP_TITLE = "Zapret Combo"
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.2.1"
 ORG_NAME = "zapret-combo"
 
 # --- Пути zapret ---------------------------------------------------------
@@ -46,14 +46,27 @@ DESYNC_MARK = 0x40000000
 DESYNC_MARK_POSTNAT = 0x20000000
 FILTER_MARK = 0x10000000
 THRONE_BYPASS_MARK = 0x00002024
-DIRECT_MARK = FILTER_MARK | THRONE_BYPASS_MARK  # 0x10002024
+# Cloudflare WARP обходится своей меткой: ip rule "not from all fwmark 0x100cf
+# lookup 65743" (точное совпадение) + firewall inet cloudflare-warp с policy drop.
+WARP_BYPASS_MARK = 0x000100cf
+WARP_RULE_MASK = 0x000100cf
+WARP_TABLE = "cloudflare-warp"
+WARP_IFACE = "CloudflareWARP"
+WARP_RULE_PRIORITY = 32760
+TEST_RULE_PRIORITY = 32761
+TEST_WARP_CHAIN = "zapret_combo_test"
+PROD_WARP_CHAIN = "zapret_combo_out"
+# Прямой путь: FILTER_MARK (для nfqws) + обход WARP + обход Throne.
+DIRECT_MARK = FILTER_MARK | WARP_BYPASS_MARK | THRONE_BYPASS_MARK  # 0x100120ef
+# Метка, добавляемая пакетам, которые генерирует сам nfqws.
+NFQWS_EXTRA_MARK = WARP_BYPASS_MARK | THRONE_BYPASS_MARK  # 0x000120ef
 FRESH_MARK_MASK = 0x00002027
 
 # --- Проверка стратегий (изолированный тест) ------------------------------
 TEST_TABLE = "zapret_test"
 TEST_QNUM = 65410
 TEST_FILTER_BIT = 0x01000000
-TEST_SOCKET_MARK = TEST_FILTER_BIT | THRONE_BYPASS_MARK  # 0x01002024
+TEST_SOCKET_MARK = TEST_FILTER_BIT | WARP_BYPASS_MARK  # 0x010100cf
 TEST_PROGRESS_FILE = RUN_DIR / "test-progress.json"
 DEFAULT_TEST_HOSTS: tuple[str, ...] = (
     "www.youtube.com",

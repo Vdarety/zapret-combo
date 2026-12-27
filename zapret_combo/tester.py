@@ -1,11 +1,13 @@
 """Проверка стратегий nfqws в изолированной таблице nftables (нужен root).
 
 Каждая стратегия проверяется так:
-  1) во временной таблице inet zapret_test пакеты с меткой 0x01002024
-     (бит 0x01000000 + обход Throne 0x2024) на 80/443 ставятся в очередь 65410;
-  2) запускается nfqws с проверяемой стратегией на очередь 65410;
-  3) тестовые сокеты ставят SO_MARK=0x01002024 и пытаются установить TLS.
-В конце таблица и nfqws удаляются, боевая конфигурация не затрагивается.
+  1) во временной таблице inet zapret_test пакеты с меткой 0x010100cf
+     (бит 0x01000000 + обход WARP) на 80/443 ставятся в очередь 65410;
+  2) добавляется своё ip rule (fwmark 0x100cf/0x100cf -> main) и accept
+     в цепочке WARP, чтобы тестовые пакеты не уходили в туннель;
+  3) запускается nfqws с проверяемой стратегией на очередь 65410;
+  4) тестовые сокеты ставят SO_MARK=0x010100cf и пытаются установить TLS.
+В конце таблица, ip rule и nfqws удаляются, боевая конфигурация не затрагивается.
 """
 from __future__ import annotations
 
@@ -22,22 +24,29 @@ from pathlib import Path
 from .constants import (
     DEFAULT_TEST_HOSTS,
     DESYNC_MARK,
+    NFQWS_EXTRA_MARK,
     TEST_FILTER_BIT,
     TEST_QNUM,
+    TEST_RULE_PRIORITY,
     TEST_SOCKET_MARK,
     TEST_TABLE,
-    THRONE_BYPASS_MARK,
+    WARP_BYPASS_MARK,
+    WARP_IFACE,
+    WARP_RULE_MASK,
+    WARP_TABLE,
     ZAPRET_NFQWS,
 )
 
 SO_MARK = 36
+WARP_COMMENT = "zapret-combo-test-bypass"
+TEST_INPUT_COMMENT = "zapret-combo-test-established"
 
 NFT_SETUP = f"""
 add table inet {TEST_TABLE}
 add chain inet {TEST_TABLE} predefrag {{ type filter hook output priority -401; policy accept; }}
 add rule inet {TEST_TABLE} predefrag meta mark and {DESYNC_MARK:#x} != 0 notrack
 add chain inet {TEST_TABLE} markgen {{ type filter hook output priority -160; policy accept; }}
-add rule inet {TEST_TABLE} markgen meta mark and {DESYNC_MARK:#x} != 0 meta mark set meta mark | {THRONE_BYPASS_MARK:#x}
+add rule inet {TEST_TABLE} markgen meta mark and {DESYNC_MARK:#x} != 0 meta mark set meta mark | {NFQWS_EXTRA_MARK:#x}
 add chain inet {TEST_TABLE} posttest {{ type filter hook postrouting priority 102; policy accept; }}
 add rule inet {TEST_TABLE} posttest meta mark & {TEST_FILTER_BIT:#x} == {TEST_FILTER_BIT:#x} tcp dport {{ 80, 443 }} queue num {TEST_QNUM} bypass
 """
@@ -48,9 +57,66 @@ def _nft(script: str) -> tuple[int, str]:
     return p.returncode, ((p.stdout or "") + (p.stderr or "")).strip()
 
 
+def _warp_rule_add() -> None:
+    subprocess.run(
+        ["ip", "rule", "del", "fwmark", f"{WARP_BYPASS_MARK:#x}/{WARP_RULE_MASK:#x}",
+         "lookup", "main", "priority", str(TEST_RULE_PRIORITY)],
+        capture_output=True,
+    )
+    subprocess.run(
+        ["ip", "rule", "add", "fwmark", f"{WARP_BYPASS_MARK:#x}/{WARP_RULE_MASK:#x}",
+         "lookup", "main", "priority", str(TEST_RULE_PRIORITY)],
+        capture_output=True,
+    )
+
+
+def _warp_rule_del() -> None:
+    subprocess.run(
+        ["ip", "rule", "del", "fwmark", f"{WARP_BYPASS_MARK:#x}/{WARP_RULE_MASK:#x}",
+         "lookup", "main", "priority", str(TEST_RULE_PRIORITY)],
+        capture_output=True,
+    )
+
+
+def _warp_accept_del() -> None:
+    for chain, comment in (("output", WARP_COMMENT), ("input", TEST_INPUT_COMMENT)):
+        p = subprocess.run(
+            ["nft", "-a", "list", "chain", "inet", WARP_TABLE, chain],
+            capture_output=True, text=True,
+        )
+        for line in (p.stdout or "").splitlines():
+            if comment in line and "handle" in line:
+                handle = line.rsplit("handle", 1)[-1].strip()
+                if handle.isdigit():
+                    subprocess.run(
+                        ["nft", "delete", "rule", "inet", WARP_TABLE, chain, "handle", handle],
+                        capture_output=True,
+                    )
+
+
+def _warp_accept_add() -> None:
+    if not Path(f"/sys/class/net/{WARP_IFACE}").exists():
+        return
+    _warp_accept_del()
+    # ответы на прямые пакеты приходят мимо WARP, а в input у WARP policy drop
+    subprocess.run(
+        ["nft", "insert", "rule", "inet", WARP_TABLE, "input",
+         "ct", "state", "established,related", "accept", "comment", TEST_INPUT_COMMENT],
+        capture_output=True,
+    )
+    subprocess.run(
+        ["nft", "insert", "rule", "inet", WARP_TABLE, "output",
+         f"meta mark & {WARP_RULE_MASK:#x} == {WARP_BYPASS_MARK:#x}",
+         "accept", "comment", f'"{WARP_COMMENT}"'],
+        capture_output=True,
+    )
+
+
 def cleanup() -> None:
-    """Убрать временную таблицу и оставшийся nfqws теста."""
+    """Убрать временную таблицу, ip rule, accept в WARP и оставшийся nfqws теста."""
     subprocess.run(["nft", "delete", "table", "inet", TEST_TABLE], capture_output=True)
+    _warp_accept_del()
+    _warp_rule_del()
     subprocess.run(["pkill", "-f", f"nfqws.*--qnum={TEST_QNUM}"], capture_output=True)
 
 
@@ -131,6 +197,8 @@ def run(
     if rc != 0:
         cleanup()
         raise RuntimeError(f"nft не настроен: {out[:300]}")
+    _warp_rule_add()
+    _warp_accept_add()
 
     nfqws = str(ZAPRET_NFQWS)
     if not os.path.isfile(nfqws):

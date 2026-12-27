@@ -429,10 +429,16 @@ class MainWindow(QMainWindow):
         else:
             self.status_badge.setText("zapret ВЫКЛЮЧЕН")
             self.status_badge.setStyleSheet(BADGE_OFF)
+        if st.get("warp_active"):
+            tunnel = "WARP"
+        elif st.get("throne_tun"):
+            tunnel = "Throne"
+        else:
+            tunnel = "нет"
         bits = [
             "автозапуск: " + ("да" if st.get("service_enabled") else "нет"),
             "nfqws: " + ("работает" if st.get("nfqws_running") else "нет"),
-            "Throne TUN: " + ("есть" if st.get("throne_tun") else "нет"),
+            "туннель: " + tunnel,
             "настройки: " + ("применены" if st.get("custom_installed") else "не применены"),
         ]
         self.state_details.setText("  •  ".join(bits))
