@@ -49,6 +49,7 @@ add chain inet {TEST_TABLE} markgen {{ type filter hook output priority -160; po
 add rule inet {TEST_TABLE} markgen meta mark and {DESYNC_MARK:#x} != 0 meta mark set meta mark | {NFQWS_EXTRA_MARK:#x}
 add chain inet {TEST_TABLE} posttest {{ type filter hook postrouting priority 102; policy accept; }}
 add rule inet {TEST_TABLE} posttest meta mark & {TEST_FILTER_BIT:#x} == {TEST_FILTER_BIT:#x} tcp dport {{ 80, 443 }} queue num {TEST_QNUM} bypass
+add rule inet {TEST_TABLE} posttest meta mark & {TEST_FILTER_BIT:#x} == {TEST_FILTER_BIT:#x} udp dport 443 queue num {TEST_QNUM} bypass
 """
 
 
@@ -179,6 +180,47 @@ def _probe_tls(host: str, timeout: float) -> dict:
     return res
 
 
+QUIC_FAKE = "/opt/zapret/files/fake/quic_initial_www_google_com.bin"
+
+
+def _probe_quic(host: str, timeout: float) -> dict:
+    res: dict = {"host": host, "ok": False}
+    try:
+        infos = socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_DGRAM)
+        ips = sorted({ai[4][0] for ai in infos})
+    except Exception as exc:  # noqa: BLE001
+        res["err"] = f"DNS: {type(exc).__name__}"
+        return res
+    if not ips:
+        res["err"] = "DNS: нет IPv4-адреса"
+        return res
+    ip = ips[0]
+    res["ip"] = ip
+    try:
+        payload = Path(QUIC_FAKE).read_bytes()
+    except OSError:
+        payload = bytes([0xC0, 0x00, 0x00, 0x00, 0x01]) + bytes(1100)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.setsockopt(socket.SOL_SOCKET, SO_MARK, TEST_SOCKET_MARK)
+    except OSError as exc:
+        res["err"] = f"SO_MARK: {exc}"
+        s.close()
+        return res
+    s.settimeout(timeout)
+    t0 = time.monotonic()
+    try:
+        s.sendto(payload, (ip, 443))
+        data, _ = s.recvfrom(4096)
+        res["udp_ms"] = int((time.monotonic() - t0) * 1000)
+        res["ok"] = len(data) > 0
+    except Exception as exc:  # noqa: BLE001
+        res["err"] = f"udp: {type(exc).__name__}"
+    finally:
+        s.close()
+    return res
+
+
 def run(
     strategies: list[dict],
     hosts: list[str] | None = None,
@@ -219,8 +261,9 @@ def run(
                 cmd = [nfqws, f"--qnum={TEST_QNUM}", f"--dpi-desync-fwmark={DESYNC_MARK:#x}", *args.split()]
                 proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 time.sleep(0.6)
+                probe_fn = _probe_quic if "--filter-udp=" in args else _probe_tls
                 with ThreadPoolExecutor(max_workers=len(host_list)) as ex:
-                    probes = list(ex.map(lambda h: _probe_tls(h, timeout), host_list))
+                    probes = list(ex.map(lambda h: probe_fn(h, timeout), host_list))
                 ok_count = sum(1 for p in probes if p.get("ok"))
                 entry = {
                     "id": sid,

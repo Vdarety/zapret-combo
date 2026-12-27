@@ -18,6 +18,7 @@ from .strategies import (
     DEFAULT_ROLES,
     ROLES,
     ROLE_HTTP,
+    ROLE_UDP,
     default_strategies_list,
     validate_args,
 )
@@ -118,7 +119,12 @@ def _normalize_roles(roles: Any, strategies: list[dict[str, str]]) -> dict[str, 
         if d in ids:
             out[role] = d
             continue
-        want = "--filter-tcp=80" if role == ROLE_HTTP else "--filter-tcp=443"
+        if role == ROLE_HTTP:
+            want = "--filter-tcp=80"
+        elif role == ROLE_UDP:
+            want = "--filter-udp=443"
+        else:
+            want = "--filter-tcp=443"
         pick = next((s["id"] for s in strategies if want in s["args"]), None)
         out[role] = pick or strategies[0]["id"]
     return out

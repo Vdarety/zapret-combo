@@ -21,7 +21,7 @@ from .constants import (
     WARP_TABLE,
 )
 from .settings import Settings
-from .strategies import ROLE_HTTP, ROLE_TLS, ROLE_TLS_ALT
+from .strategies import ROLE_HTTP, ROLE_TLS, ROLE_TLS_ALT, ROLE_UDP
 
 WARP_COMMENT = "zapret-combo-warp-bypass"
 WARP_INPUT_COMMENT = "zapret-combo-warp-established"
@@ -55,19 +55,24 @@ WARP_RULE_PRIORITY=@RULE_PRIORITY@
 zapret_combo_warp_rule_del()
 {
 	local net
-	while ip rule del fwmark $WARP_BYPASS_MARK/$WARP_RULE_MASK lookup main priority $WARP_RULE_PRIORITY 2>/dev/null; do :; done
+	while ip rule del fwmark $WARP_BYPASS_MARK/$WARP_RULE_MASK lookup main 2>/dev/null; do :; done
 	for net in $ZDIRECT_SUBNETS4; do
-		while ip rule del to $net lookup main priority $WARP_RULE_PRIORITY 2>/dev/null; do :; done
+		while ip rule del to $net ipproto tcp lookup main 2>/dev/null; do :; done
+		while ip rule del to $net lookup main 2>/dev/null; do :; done
 	done
 }
 
+# ВАЖНО: приоритет наших правил ДОЛЖЕН быть меньше, чем у правила WARP
+# ("not from all fwmark 0x100cf lookup 65743"). WARP при обновлении меняет
+# приоритет (32765 -> 32759), поэтому берём 32750.
+# Прямыми делаем только TCP (80/443): UDP (QUIC/голос Discord) остаётся в туннеле.
 zapret_combo_warp_rule_add()
 {
 	local net
 	zapret_combo_warp_rule_del
 	ip rule add fwmark $WARP_BYPASS_MARK/$WARP_RULE_MASK lookup main priority $WARP_RULE_PRIORITY 2>/dev/null
 	for net in $ZDIRECT_SUBNETS4; do
-		ip rule add to $net lookup main priority $WARP_RULE_PRIORITY 2>/dev/null
+		ip rule add to $net ipproto tcp lookup main priority $WARP_RULE_PRIORITY 2>/dev/null
 	done
 }
 
@@ -175,7 +180,11 @@ def render_nfqws_opt(settings: Settings) -> str:
         lines.append(f"{_insert_hostlist_domains(alt, domains)} --new")
     if tls:
         lines.append(f"{tls} <HOSTLIST> --new")
-    lines.append(_UDP_LINE)
+    udp = _role_args(settings, ROLE_UDP)
+    if udp:
+        lines.append(udp if "--hostlist" in udp else f"{udp} <HOSTLIST_NOAUTO>")
+    else:
+        lines.append(_UDP_LINE)
     lines.append('"')
     return "\n".join(lines)
 

@@ -6,7 +6,7 @@ from pathlib import Path
 
 APP_NAME = "zapret-combo"
 APP_TITLE = "Zapret Combo"
-APP_VERSION = "0.3.1"
+APP_VERSION = "0.4.0"
 ORG_NAME = "zapret-combo"
 
 # --- Пути zapret ---------------------------------------------------------
@@ -52,7 +52,7 @@ WARP_BYPASS_MARK = 0x000100cf
 WARP_RULE_MASK = 0x000100cf
 WARP_TABLE = "cloudflare-warp"
 WARP_IFACE = "CloudflareWARP"
-WARP_RULE_PRIORITY = 32760
+WARP_RULE_PRIORITY = 32750
 TEST_RULE_PRIORITY = 32761
 TEST_WARP_CHAIN = "zapret_combo_test"
 PROD_WARP_CHAIN = "zapret_combo_out"
