@@ -53,6 +53,37 @@ def nfqws_running() -> bool:
     return False
 
 
+POLKIT_AGENT_MARKERS = (
+    "hyprpolkitagent",
+    "polkit-gnome-authentication-agent",
+    "polkit-kde-authentication-agent",
+    "lxpolkit",
+    "mate-polkit",
+    "polkit-mate",
+    "polkit-auth-agent",
+)
+
+
+def polkit_agent_running() -> bool:
+    """Есть ли в сессии графический polkit-агент (иначе pkexec спросит /dev/tty)."""
+    try:
+        for p in Path("/proc").iterdir():
+            if not p.name.isdigit():
+                continue
+            try:
+                cmd = (p / "cmdline").read_bytes().replace(b"\0", b" ").decode(
+                    "utf-8", "replace"
+                )
+            except OSError:
+                continue
+            for marker in POLKIT_AGENT_MARKERS:
+                if marker in cmd:
+                    return True
+    except OSError:
+        pass
+    return False
+
+
 def zapret_installed() -> bool:
     return ZAPRET_HOME.is_dir() and (ZAPRET_HOME / "init.d" / "sysv" / "zapret").is_file()
 
@@ -85,6 +116,7 @@ def collect() -> dict:
         "throne_tun": Path("/sys/class/net/throne-tun").exists(),
         "warp_active": Path("/sys/class/net/CloudflareWARP").exists(),
         "pkexec_available": bool(shutil.which("pkexec")),
+        "polkit_agent": polkit_agent_running(),
         "sudo_available": bool(shutil.which("sudo")),
         "is_root": os.geteuid() == 0,
     }

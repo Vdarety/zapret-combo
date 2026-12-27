@@ -60,6 +60,10 @@ QFrame#card {
 }
 QLabel#cardCaption { color: #94a3b8; font-size: 11px; }
 QLabel#cardValue { color: #f8fafc; font-size: 15px; font-weight: 600; }
+QLabel#warnBanner {
+    background: #78350f; color: #fef3c7; border: 1px solid #b45309;
+    border-radius: 8px; padding: 8px 12px;
+}
 QPushButton {
     background: #1e293b; border: 1px solid #334155; border-radius: 8px;
     padding: 8px 14px; color: #e2e8f0;
@@ -212,6 +216,16 @@ class MainWindow(QMainWindow):
         btns.addStretch(1)
         btns.addWidget(self.btn_refresh)
         lay.addLayout(btns)
+
+        self.polkit_warn = QLabel(
+            "⚠ Не запущен графический polkit-агент (hyprpolkitagent / polkit-gnome / "
+            "polkit-kde-agent) — окно ввода пароля при применении настроек не откроется. "
+            "Запустите его (или перезайдите в сессию, если он добавлен в автозапуск)."
+        )
+        self.polkit_warn.setObjectName("warnBanner")
+        self.polkit_warn.setWordWrap(True)
+        self.polkit_warn.setVisible(False)
+        lay.addWidget(self.polkit_warn)
 
         tabs = QTabWidget()
         tabs.addTab(self._build_strategies_tab(), "Стратегии")
@@ -629,6 +643,12 @@ class MainWindow(QMainWindow):
         )
 
         self.btn_toggle.setText("Выключить zapret" if active else "Включить zapret")
+        need_polkit = (
+            not st.get("is_root")
+            and bool(st.get("pkexec_available"))
+            and not bool(st.get("polkit_agent"))
+        )
+        self.polkit_warn.setVisible(need_polkit)
         if self._tray is not None:
             self._tray.setToolTip(f"{APP_TITLE}: {'ВКЛ' if active else 'выкл'}")
 

@@ -24,6 +24,19 @@ def _parse_helper_output(stdout: str, stderr: str, rc: int) -> dict[str, Any]:
         if isinstance(parsed, dict) and "ok" in parsed:
             return parsed
     msg = (stderr or out or f"код {rc}").strip()
+    low = msg.lower()
+    if "error creating textual authentication agent" in low or "no authentication agent" in low:
+        return {
+            "ok": False,
+            "message": "Не запущен графический polkit-агент: окно ввода пароля не может "
+            "открыться. Запустите hyprpolkitagent (или polkit-gnome / "
+            "polkit-kde-agent) и повторите.",
+            "data": {},
+        }
+    if rc == 126 or "dismissed" in low or "not authorized" in low:
+        return {"ok": False, "message": "Ввод пароля отменён.", "data": {}}
+    if rc == 127 or "not found" in low:
+        return {"ok": False, "message": f"pkexec не запустил helper: {msg[:300]}", "data": {}}
     return {"ok": False, "message": f"helper вернул неожиданный ответ: {msg[:400]}", "data": {}}
 
 
